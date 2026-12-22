@@ -12,7 +12,6 @@ sealed interface Route {
     /** A draft filed into the folder once it becomes a chat; null is the top level. */
     data class NewChat(val folderId: String?) : Route
     data object Settings : Route
-    data object DictationLanguages : Route
 
     /** One line per route, for keeping the open screens across launches. */
     fun saved(): String = when (this) {
@@ -21,7 +20,6 @@ sealed interface Route {
         is Chat -> "thread:$threadId"
         is NewChat -> "new:${folderId.orEmpty()}"
         Settings -> "settings"
-        DictationLanguages -> "dictationLanguages"
     }
 
     companion object {
@@ -31,7 +29,6 @@ sealed interface Route {
             when (s) {
                 "chats" -> return Chats
                 "settings" -> return Settings
-                "dictationLanguages" -> return DictationLanguages
             }
             if (':' !in s) return null
             val id = s.substringAfter(':')

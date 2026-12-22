@@ -1,6 +1,5 @@
 package sk.awantech.stem.ui
 
-import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -80,15 +79,6 @@ private fun Screen(app: AppModel, session: Session, route: Route) {
         Route.Settings -> SettingsScreen(app, session)
         is Route.Chat, is Route.NewChat ->
             ChatScreen(session, route, app.drafts, open, onBack = { app.backStack.remove(route) })
-        Route.DictationLanguages -> Placeholder(R.string.dictation_languages_title)
-    }
-}
-
-@Composable
-private fun Placeholder(@StringRes title: Int) {
-    val background = MaterialTheme.colorScheme.background
-    Column(Modifier.fillMaxSize().background(background).safeDrawingPadding().padding(16.dp)) {
-        Text(stringResource(title), style = MaterialTheme.typography.headlineMedium)
     }
 }
 

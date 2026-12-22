@@ -39,7 +39,6 @@
     <string name="chat_title">Chat</string>
     <string name="new_chat_title">New chat</string>
     <string name="settings_title">Settings</string>
-    <string name="dictation_languages_title">Dictation languages</string>
 
     <string name="archive_title">Archive</string>
     <string name="search_chats">Search chats</string>

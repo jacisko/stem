@@ -114,9 +114,11 @@ Windows PowerShell 5 corrupts the file on `>`, so run these in `cmd` or a POSIX 
 | Late history answers are dropped | They could overwrite newer messages |
 | No draft prefetch | It can send unsent text to the AI provider |
 | New chats use plain Markdown until the MDX components are ported | The components do not exist yet |
-| Planned, not built yet: dictation defaults to English | The phone may be set to a language it cannot recognize on the device |
+| No in-app mic: dictate with the keyboard's mic | Android gives apps no way to start the keyboard's mic, and the keyboard's own languages work |
 | Release builds do not allow plain HTTP at all | iOS allows it to the phone itself, which only testing needs |
 | Warm desktop palette instead of iOS system colours | The app matches Stem on the desktop |
 | Lucide icons instead of SF Symbols | SF Symbols are licensed for Apple platforms only |
 | No tab bar | Android has no Mail feature |
-| Planned, not built yet: composer extras ("+" menu, attachments, model pills, suggestions) | Deferred to milestones 2 to 4 |
+| Planned, not built yet: composer extras ("+" menu, attachments, model pills, suggestions) | Deferred to milestones 3 and 4 |
+
+To dictate, tap the message field, then the mic on your keyboard if it has one. The keyboard turns speech into text and decides where the audio goes; the app gets only the text, and Stem gets it when you tap Send.

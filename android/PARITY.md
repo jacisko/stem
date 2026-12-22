@@ -7,7 +7,7 @@ Milestone 1 is built and passed its checks on a Pixel 9 Pro XL on 2026-12-22, ag
 | Milestone | Content |
 | --- | --- |
 | 1 | Pairing, chat list, chat, safe sending, readable replies, command approvals |
-| 2 | Dictation |
+| 2 | Keyboard dictation check and first pull request |
 | 3 | Other approval kinds and the rest of the composer |
 | 4 | MDX components |
 | 5 | Mail |
@@ -17,7 +17,7 @@ Milestone 1 is built and passed its checks on a Pixel 9 Pro XL on 2026-12-22, ag
 | iOS file | Milestone |
 | --- | --- |
 | `App/StemApp.swift` | 1; notification handling in 7 |
-| `Info.plist` | 1 (`stem://` links); 2 (microphone) |
+| `Info.plist` | 1 (`stem://` links) |
 | `Stem.entitlements` | 7 |
 | `Resources/Assets.xcassets` | 1 (app icon) |
 | `Markdown/MarkdownBlocks.swift` | 1 |
@@ -44,7 +44,7 @@ Milestone 1 is built and passed its checks on a Pixel 9 Pro XL on 2026-12-22, ag
 | `Stores/DraftStore.swift` | 1; attachments in 3 |
 | `Stores/InterStemStore.swift` | 5 |
 | `Stores/MailStore.swift` | 5 |
-| `Stores/PhoneDictation.swift` | 2 |
+| `Stores/PhoneDictation.swift` | not ported: the keyboard's voice typing is used |
 | `Stores/PhoneVoice.swift` | not ported (realtime voice chat) |
 | `Stores/ThreadStore.swift` | 1; queue and steering controls in 3 |
 | `Stores/VoiceEvents.swift` | not ported (realtime voice chat) |
@@ -56,8 +56,8 @@ Milestone 1 is built and passed its checks on a Pixel 9 Pro XL on 2026-12-22, ag
 | `Transport/StemClient.swift` | 1; upload in 3 |
 | `Views/ApprovalCard.swift` | 1; other kinds in 3 |
 | `Views/ChatListView.swift` | 1; folder management in 3 |
-| `Views/Composer.swift` | 1; mic in 2; attachments, model and commands in 3 |
-| `Views/DictationViews.swift` | 2 |
+| `Views/Composer.swift` | 1; attachments, model and commands in 3 |
+| `Views/DictationViews.swift` | not ported: the keyboard's voice typing is used |
 | `Views/MailViews.swift` | 5 |
 | `Views/PairView.swift` | 1 |
 | `Views/QueuedMessages.swift` | 1 (read-only rows); 3 |

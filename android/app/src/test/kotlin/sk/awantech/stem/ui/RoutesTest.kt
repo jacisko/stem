@@ -14,7 +14,6 @@ class RoutesTest {
             Route.NewChat("f-1"),
             Route.NewChat(null),
             Route.Settings,
-            Route.DictationLanguages,
         ).forEach { assertEquals(it, Route.fromSaved(it.saved())) }
     }
 
@@ -28,7 +27,7 @@ class RoutesTest {
 
     @Test
     fun unreadableSavedRoutesAreDropped() {
-        listOf("", "thread:", "folder:", "mail:abc", "nonsense").forEach { assertNull(it, Route.fromSaved(it)) }
+        listOf("", "thread:", "folder:", "mail:abc", "nonsense", "dictationLanguages").forEach { assertNull(it, Route.fromSaved(it)) }
     }
 
     @Test

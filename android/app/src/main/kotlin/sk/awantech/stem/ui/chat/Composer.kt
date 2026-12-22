@@ -84,6 +84,10 @@ fun Composer(
                     )
                 },
                 maxLines = 8,
+                // Dictation is the keyboard's own mic. Keyboards may hide it for password, no-suggestion
+                // and private-mode fields, and a keyboard Send action would let a spoken "send" go out
+                // before the user has read the text, so these options stay as they are. Check that the
+                // keyboard still shows its mic after any change here.
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 shape = MaterialTheme.shapes.extraLarge,
                 colors = OutlinedTextFieldDefaults.colors(
