@@ -1,5 +1,6 @@
 package sk.awantech.stem.ui.markdown
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -7,14 +8,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,8 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -42,6 +44,8 @@ import kotlinx.coroutines.delay
 import sk.awantech.stem.R
 import sk.awantech.stem.core.markdown.MdBlock
 import sk.awantech.stem.ui.chat.copyText
+import sk.awantech.stem.ui.components.RoundIconButton
+import sk.awantech.stem.ui.theme.LocalStemColors
 import java.net.URI
 
 private val TableColumn = 140.dp
@@ -57,7 +61,9 @@ fun MarkdownView(blocks: List<MdBlock>) {
 @Composable
 private fun Inline(text: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.bodyLarge) {
     val codeBackground = MaterialTheme.colorScheme.surfaceVariant
-    Text(remember(text, codeBackground) { annotate(text, codeBackground) }, modifier, style = style)
+    val linkColour = MaterialTheme.colorScheme.primary
+    val annotated = remember(text, linkColour, codeBackground) { annotate(text, linkColour, codeBackground) }
+    Text(annotated, modifier, style = style)
 }
 
 @Composable
@@ -112,28 +118,36 @@ private fun CodeBlock(lang: String, text: String) {
             copied = false
         }
     }
+    val colors = LocalStemColors.current
     Column(
         Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp)),
+            .background(colors.codeBg, MaterialTheme.shapes.small),
     ) {
         DisableSelection {
             Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     lang.ifEmpty { stringResource(R.string.code_label) },
                     style = MaterialTheme.typography.labelMedium,
+                    color = colors.codeInk,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = {
-                    copyText(context, text)
-                    copied = true
-                }) { Text(stringResource(if (copied) R.string.copied else R.string.copy)) }
+                RoundIconButton(
+                    icon = if (copied) R.drawable.ic_check else R.drawable.ic_copy,
+                    contentDescription = stringResource(if (copied) R.string.copied else R.string.copy),
+                    onClick = {
+                        copyText(context, text)
+                        copied = true
+                    },
+                    tint = colors.codeInk,
+                )
             }
         }
         Text(
             text,
             fontFamily = FontFamily.Monospace,
             style = MaterialTheme.typography.bodySmall,
+            color = colors.codeInk,
             softWrap = false,
             modifier = Modifier.horizontalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
         )
@@ -144,25 +158,31 @@ private fun CodeBlock(lang: String, text: String) {
 @Composable
 private fun Table(table: MdBlock.Table) {
     val columns = table.header.size
-    Column(Modifier.horizontalScroll(rememberScrollState())) {
-        Row {
-            table.header.forEach {
-                Inline(
-                    it,
-                    Modifier.width(TableColumn).padding(6.dp),
-                    MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                )
-            }
-        }
-        HorizontalDivider(Modifier.width(TableColumn * columns))
-        table.rows.forEach { row ->
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.horizontalScroll(rememberScrollState())) {
             Row {
-                repeat(columns) {
+                table.header.forEach {
                     Inline(
-                        row.getOrElse(it) { "" },
+                        it,
                         Modifier.width(TableColumn).padding(6.dp),
-                        MaterialTheme.typography.bodyMedium,
+                        MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                     )
+                }
+            }
+            HorizontalDivider(Modifier.width(TableColumn * columns))
+            table.rows.forEach { row ->
+                Row {
+                    repeat(columns) {
+                        Inline(
+                            row.getOrElse(it) { "" },
+                            Modifier.width(TableColumn).padding(6.dp),
+                            MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                 }
             }
         }
@@ -174,17 +194,21 @@ private fun Table(table: MdBlock.Table) {
 private fun ImageLink(alt: String, url: String) {
     val description = alt.ifEmpty { stringResource(R.string.image_label) }
     val web = linkTarget(url) == LinkTarget.External && url.startsWith("http", ignoreCase = true)
-    val text = if (web) {
-        val host = runCatching { URI(url).host }.getOrNull()
-        buildAnnotatedString {
-            val styles = TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))
-            withLink(LinkAnnotation.Url(url, styles)) {
-                append("🖼 $description")
-                if (host != null) append(" · $host")
-            }
-        }
-    } else {
-        AnnotatedString(description)
+    if (!web) {
+        Text(description, style = MaterialTheme.typography.bodyMedium)
+        return
     }
-    Text(text, style = MaterialTheme.typography.bodyMedium)
+    val host = runCatching { URI(url).host }.getOrNull()
+    val linkColour = MaterialTheme.colorScheme.primary
+    val text = buildAnnotatedString {
+        val styles = TextLinkStyles(SpanStyle(color = linkColour, textDecoration = TextDecoration.Underline))
+        withLink(LinkAnnotation.Url(url, styles)) {
+            append(description)
+            if (host != null) append(" · $host")
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(R.drawable.ic_image), null, Modifier.size(16.dp), tint = linkColour)
+        Text(text, style = MaterialTheme.typography.bodyMedium)
+    }
 }

@@ -82,3 +82,16 @@ dependencies {
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.runner)
 }
+
+tasks.withType<Test>().configureEach {
+    // The desktop palette is the source of truth for the app's colours, so it is read in place.
+    val stylesCss = rootDir.resolve("../src/renderer/styles.css").canonicalFile
+    val resDir = file("src/main/res").canonicalFile
+    val srcDir = file("src/main/kotlin").canonicalFile
+    inputs.file(stylesCss)
+    inputs.dir(resDir)
+    inputs.dir(srcDir)
+    systemProperty("stem.stylesCss", stylesCss.path)
+    systemProperty("stem.resDir", resDir.path)
+    systemProperty("stem.srcDir", srcDir.path)
+}

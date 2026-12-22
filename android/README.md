@@ -82,6 +82,27 @@ Pairing works like the iPhone app's:
 2. On the phone, scan the QR code, open the `stem://pair` link, or type the address and code.
 3. Check the server's host name and confirm.
 
+## Look
+
+Colours come from `src/renderer/styles.css`, light and dark following the system. `PaletteParityTest` fails when the app and that file differ, and names the token. Change the token in `app/src/main/kotlin/sk/awantech/stem/ui/theme/Palette.kt`; for `content`, change it in both `app/src/main/res/values*/colors.xml` too.
+
+Shapes, type and sizes follow Android. The Material shapes (8, 12, 16, 20 and 28 dp) are in `ui/theme/StemTheme.kt`. Shared components are in `ui/components/`.
+
+Outside `ui/theme/`, do not hard-code colours, corner radii or text sizes. `HardcodedStyleTest` enforces this.
+
+Icons are Lucide 0.468.0 as vector drawables. The licence is in `app/src/main/res/raw/lucide_license.txt`, and the app shows it under Settings, About, Licences.
+
+To take light and dark screenshots on a connected phone:
+
+```
+adb shell cmd uimode night no
+adb exec-out screencap -p > light.png
+adb shell cmd uimode night yes
+adb exec-out screencap -p > dark.png
+```
+
+Windows PowerShell 5 corrupts the file on `>`, so run these in `cmd` or a POSIX shell.
+
 ## Differences from iOS
 
 | Difference | Reason |
@@ -95,3 +116,7 @@ Pairing works like the iPhone app's:
 | New chats use plain Markdown until the MDX components are ported | The components do not exist yet |
 | Planned, not built yet: dictation defaults to English | The phone may be set to a language it cannot recognize on the device |
 | Release builds do not allow plain HTTP at all | iOS allows it to the phone itself, which only testing needs |
+| Warm desktop palette instead of iOS system colours | The app matches Stem on the desktop |
+| Lucide icons instead of SF Symbols | SF Symbols are licensed for Apple platforms only |
+| No tab bar | Android has no Mail feature |
+| Planned, not built yet: composer extras ("+" menu, attachments, model pills, suggestions) | Deferred to milestones 2 to 4 |

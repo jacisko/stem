@@ -1,33 +1,20 @@
 package sk.awantech.stem.ui.chats
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxDefaults
-import androidx.compose.material3.SwipeToDismissBoxState
-import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -36,33 +23,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import sk.awantech.stem.R
 import sk.awantech.stem.core.Session
-import sk.awantech.stem.core.chat.Inbox
-import sk.awantech.stem.core.net.ConnectionStatus
-import sk.awantech.stem.core.send.SendStatus
-import sk.awantech.stem.core.wire.ChatFolder
 import sk.awantech.stem.core.wire.ChatSummary
 import sk.awantech.stem.ui.Route
 import sk.awantech.stem.ui.chat.ApprovalCard
-import java.time.ZoneId
+import sk.awantech.stem.ui.components.EmptyState
 
 /**
  * The chat list at one level of the folder tree (null is the top level):
@@ -109,7 +85,7 @@ fun ChatListScreen(session: Session, folderId: String?, open: (Route) -> Unit) {
     val waiting = if (folderId == null) approvals else emptyList()
     val unsent = if (folderId == null) notSentYet(sends) else emptyList()
 
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
         Header(
             title = when {
                 showArchived -> stringResource(R.string.archive_title)
@@ -137,6 +113,13 @@ fun ChatListScreen(session: Session, folderId: String?, open: (Route) -> Unit) {
                 )
             },
             singleLine = true,
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+            ),
+            leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         )
         PullToRefreshBox(
@@ -155,7 +138,10 @@ fun ChatListScreen(session: Session, folderId: String?, open: (Route) -> Unit) {
                 if (waiting.isNotEmpty()) {
                     item(key = "waiting") { SectionTitle(stringResource(R.string.waiting_for_you)) }
                     items(waiting, key = { "approval:${it.key}" }) { approval ->
-                        ApprovalCard(approval, session.approvals, showOpen = true, open, session::launch)
+                        Column {
+                            ApprovalCard(approval, session.approvals, showOpen = true, open, session::launch)
+                            RowSeparator()
+                        }
                     }
                 }
                 if (unsent.isNotEmpty()) {
@@ -168,7 +154,6 @@ fun ChatListScreen(session: Session, folderId: String?, open: (Route) -> Unit) {
                     items(subfolders, key = { "folder:${it.id}" }) { child ->
                         FolderRow(child, folderUnread[child.id] ?: 0, onOpen = { open(Route.Folder(child.id)) })
                     }
-                    item(key = "foldersEnd") { HorizontalDivider() }
                 }
                 items(rows, key = { "chat:${it.threadId}" }) { chat ->
                     val unread = chat.threadId in unreadIds
@@ -198,11 +183,15 @@ fun ChatListScreen(session: Session, folderId: String?, open: (Route) -> Unit) {
                 }
                 if (empty != null) {
                     item(key = "empty") {
-                        Text(
-                            stringResource(empty),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp),
-                        )
+                        if (empty == R.string.no_chats) {
+                            EmptyState(stringResource(empty), Modifier.fillParentMaxSize())
+                        } else {
+                            Text(
+                                stringResource(empty),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -227,251 +216,3 @@ fun ChatListScreen(session: Session, folderId: String?, open: (Route) -> Unit) {
         )
     }
 }
-
-@Composable
-private fun Header(
-    title: String,
-    status: ConnectionStatus,
-    atTop: Boolean,
-    showArchived: Boolean,
-    onShowArchived: (Boolean) -> Unit,
-    onMarkAllRead: () -> Unit,
-    onNewChat: () -> Unit,
-    onSettings: () -> Unit,
-) {
-    var menu by remember { mutableStateOf(false) }
-    fun choose(action: () -> Unit) {
-        menu = false
-        action()
-    }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.headlineMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Button(onClick = onNewChat) { Text(stringResource(R.string.new_chat_title)) }
-            Box {
-                val more = stringResource(R.string.menu)
-                TextButton(onClick = { menu = true }, Modifier.semantics { contentDescription = more }) {
-                    Text("⋮", style = MaterialTheme.typography.titleLarge)
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    // The archive is one list for all folders, reached from the top.
-                    if (atTop) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.show_archive)) },
-                            trailingIcon = if (showArchived) ({ Text("✓") }) else null,
-                            onClick = { choose { onShowArchived(!showArchived) } },
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.mark_all_read)) },
-                        onClick = { choose(onMarkAllRead) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.settings_title)) },
-                        onClick = { choose(onSettings) },
-                    )
-                }
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ConnectionDot(status)
-            Text(
-                stringResource(
-                    when (status) {
-                        ConnectionStatus.Live -> R.string.status_live
-                        ConnectionStatus.Connecting -> R.string.status_connecting
-                        ConnectionStatus.Offline -> R.string.status_offline
-                        ConnectionStatus.Unauthorized -> R.string.status_unpaired
-                    },
-                ),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SectionTitle(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp),
-    )
-}
-
-@Composable
-private fun UnsentRow(send: SendStatus, onOpen: (() -> Unit)?) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
-            .padding(16.dp),
-    ) {
-        Text(send.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(
-            stringResource(
-                when (send) {
-                    is SendStatus.Checking -> R.string.send_checking
-                    is SendStatus.AskUser -> R.string.send_asking
-                    else -> R.string.send_sending
-                },
-            ),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-private fun FolderRow(folder: ChatFolder, unread: Int, onOpen: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text("📁")
-        Text(folder.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (unread > 0) {
-            val description = pluralStringResource(R.plurals.unread_count, unread, unread)
-            Text(
-                unread.toString(),
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.semantics { contentDescription = description },
-            )
-        }
-    }
-}
-
-/** Swipe one way to mark read or unread, the other to archive; hold for those and delete. */
-@Composable
-internal fun ChatRow(
-    chat: ChatSummary,
-    unread: Boolean,
-    archived: Boolean,
-    running: Boolean,
-    folderName: String?,
-    onOpen: () -> Unit,
-    onToggleRead: () -> Unit,
-    onToggleArchived: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    // Not saved: the archive view is this same list, keyed by chat, and a row
-    // that left before it slid back would return dismissed and act again.
-    val threshold = SwipeToDismissBoxDefaults.positionalThreshold
-    val swipe = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, threshold) }
-    val scope = rememberCoroutineScope()
-    var menu by remember { mutableStateOf(false) }
-    fun choose(action: () -> Unit) {
-        menu = false
-        action()
-    }
-    val readLabel = stringResource(if (unread) R.string.swipe_read else R.string.swipe_unread)
-    val archiveLabel = stringResource(if (archived) R.string.unarchive else R.string.archive)
-    // The box runs onDismiss again whenever it gets a new one while the row is
-    // still sliding back, and the actions change each time the row's state does.
-    // One handler for the row's life, reading the latest actions, acts once a swipe.
-    val toggleRead by rememberUpdatedState(onToggleRead)
-    val toggleArchived by rememberUpdatedState(onToggleArchived)
-    val onDismiss: (SwipeToDismissBoxValue) -> Unit = remember(swipe, scope) {
-        { direction ->
-            if (direction == SwipeToDismissBoxValue.StartToEnd) toggleRead() else toggleArchived()
-            // The row leaves only once the server's new list says so.
-            scope.launch { swipe.reset() }
-        }
-    }
-
-    SwipeToDismissBox(
-        state = swipe,
-        onDismiss = onDismiss,
-        backgroundContent = {
-            val toEnd = swipe.dismissDirection == SwipeToDismissBoxValue.StartToEnd
-            Box(
-                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.secondaryContainer).padding(16.dp),
-                contentAlignment = if (toEnd) Alignment.CenterStart else Alignment.CenterEnd,
-            ) {
-                Text(if (toEnd) readLabel else archiveLabel, color = MaterialTheme.colorScheme.onSecondaryContainer)
-            }
-        },
-    ) {
-        Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .combinedClickable(onClick = onOpen, onLongClick = { menu = true })
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                val dot = when {
-                    running -> RunningColor
-                    unread -> MaterialTheme.colorScheme.primary
-                    else -> Color.Transparent
-                }
-                Box(Modifier.padding(top = 8.dp).size(8.dp).background(dot, CircleShape))
-                Column(Modifier.weight(1f)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            chat.displayTitle ?: stringResource(R.string.new_chat_title),
-                            fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            rowTime(chat.updatedAt),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    chat.preview?.takeIf { it.isNotEmpty() }?.let {
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    val notes = listOfNotNull(
-                        stringResource(R.string.private_chat).takeIf { chat.private == true },
-                        folderName?.let { "📁 $it" },
-                    )
-                    if (notes.isNotEmpty()) {
-                        Text(
-                            notes.joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(if (unread) R.string.mark_read else R.string.mark_unread)) },
-                    onClick = { choose(onToggleRead) },
-                )
-                DropdownMenuItem(text = { Text(archiveLabel) }, onClick = { choose(onToggleArchived) })
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
-                    onClick = { choose(onDelete) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun rowTime(updatedAt: Double): String = relativeTime(
-    Inbox.toMs(updatedAt),
-    System.currentTimeMillis(),
-    ZoneId.systemDefault(),
-    LocalConfiguration.current.locales[0],
-    stringResource(R.string.yesterday),
-)

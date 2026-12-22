@@ -6,10 +6,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import sk.awantech.stem.ui.StemApp
-import sk.awantech.stem.ui.StemTheme
+import sk.awantech.stem.ui.theme.StemTheme
 
 class MainActivity : ComponentActivity() {
     private val model get() = (application as StemApplication).model
@@ -23,7 +24,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             StemTheme {
-                Surface(Modifier.fillMaxSize()) { StemApp(model) }
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { StemApp(model) }
             }
         }
     }

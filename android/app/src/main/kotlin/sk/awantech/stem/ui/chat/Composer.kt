@@ -6,10 +6,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,6 +30,7 @@ import kotlinx.coroutines.withContext
 import sk.awantech.stem.R
 import sk.awantech.stem.core.DraftStore
 import sk.awantech.stem.core.chat.Draft
+import sk.awantech.stem.ui.components.RoundIconButton
 
 /**
  * The text field with Send, or Stop while a reply runs. The draft under
@@ -85,21 +85,33 @@ fun Composer(
                 },
                 maxLines = 8,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                    cursorColor = MaterialTheme.colorScheme.primary,
+                ),
                 modifier = Modifier.weight(1f),
             )
             if (busy) {
-                Button(
+                RoundIconButton(
+                    R.drawable.ic_square,
+                    stringResource(R.string.stop),
                     onClick = onStop,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                ) { Text(stringResource(R.string.stop)) }
+                    filled = MaterialTheme.colorScheme.error,
+                )
             } else {
-                Button(
+                RoundIconButton(
+                    R.drawable.ic_arrow_up,
+                    stringResource(R.string.send),
                     onClick = {
                         field.moveTo(draftKey)
                         failure = if (field.send(onSend)) null else R.string.send_not_saved
                     },
+                    filled = MaterialTheme.colorScheme.primary,
                     enabled = field.draft.text.isNotBlank(),
-                ) { Text(stringResource(R.string.send)) }
+                )
             }
         }
     }

@@ -1,5 +1,6 @@
 package sk.awantech.stem.ui.markdown
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.LinkAnnotation
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -17,10 +18,16 @@ class MarkdownTextTest {
     }
 
     @Test fun inlineMarkdownCarriesItsLinksAndStyles() {
-        val text = annotate("**bold** [site](https://example.com) [bad](file:///x) `code`")
+        val text = annotate("**bold** [site](https://example.com) [bad](file:///x) `code`", linkColour = Color.Red)
         assertEquals("bold site bad code", text.text)
         val links = text.getLinkAnnotations(0, text.length).map { (it.item as LinkAnnotation.Url).url }
         assertEquals(listOf("https://example.com"), links)
         assertEquals(2, text.spanStyles.size)
+    }
+
+    @Test fun annotateUsesPassedLinkColour() {
+        val text = annotate("[site](https://example.com)", linkColour = Color.Red)
+        val link = text.getLinkAnnotations(0, text.length).single().item as LinkAnnotation.Url
+        assertEquals(Color.Red, link.styles?.style?.color)
     }
 }

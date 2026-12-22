@@ -1,5 +1,7 @@
 package sk.awantech.stem.ui.pair
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,9 +26,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -83,9 +87,22 @@ fun PairScreen(app: AppModel) {
     }
 
     Column(
-        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .safeDrawingPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        Column(
+            Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Image(painterResource(R.drawable.stem_icon), contentDescription = null, Modifier.size(72.dp))
+            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium)
+        }
         Text(stringResource(R.string.pair_title), style = MaterialTheme.typography.headlineMedium)
         Text(stringResource(R.string.pair_instructions), color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedButton(
@@ -117,6 +134,7 @@ fun PairScreen(app: AppModel) {
             label = { Text(stringResource(R.string.pair_server_address)) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
+            shape = MaterialTheme.shapes.medium,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
         )
         OutlinedTextField(
@@ -125,6 +143,7 @@ fun PairScreen(app: AppModel) {
             label = { Text(stringResource(R.string.pair_code)) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
+            shape = MaterialTheme.shapes.medium,
             textStyle = TextStyle(fontFamily = FontFamily.Monospace),
             keyboardOptions = KeyboardOptions(
                 capitalization = KeyboardCapitalization.Characters,

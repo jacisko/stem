@@ -64,13 +64,18 @@ internal fun rememberReplyUriHandler(open: (Route) -> Unit): UriHandler {
 }
 
 /** One run of inline Markdown as styled text with its links. */
-internal fun annotate(text: String, codeBackground: Color = Color.Unspecified): AnnotatedString = buildAnnotatedString {
+internal fun annotate(
+    text: String,
+    linkColour: Color,
+    codeBackground: Color = Color.Unspecified,
+): AnnotatedString = buildAnnotatedString {
+    val linkStyles = TextLinkStyles(SpanStyle(color = linkColour, textDecoration = TextDecoration.Underline))
     for (run in InlineText.parse(text)) {
         val link = run.link
         if (link == null) {
             appendStyled(run, codeBackground)
         } else {
-            withLink(LinkAnnotation.Url(link, TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline)))) {
+            withLink(LinkAnnotation.Url(link, linkStyles)) {
                 appendStyled(run, codeBackground)
             }
         }

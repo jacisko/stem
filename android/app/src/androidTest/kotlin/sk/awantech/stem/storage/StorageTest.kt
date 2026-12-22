@@ -95,11 +95,13 @@ class StorageTest {
 
     @Test
     fun atomicWriteLeavesNoTmp() {
-        val file = File(root, "a.json")
+        // A folder of its own: clean() leaves root/files behind, because clearing the credentials creates it.
+        val dir = File(root, "atomic").apply { mkdirs() }
+        val file = File(dir, "a.json")
         AtomicFiles.write(file, "one".toByteArray())
         AtomicFiles.write(file, "two".toByteArray())
         assertEquals("two", file.readText())
-        assertEquals(listOf("a.json"), root.list()!!.toList())
+        assertEquals(listOf("a.json"), dir.list()!!.toList())
     }
 
     @Test

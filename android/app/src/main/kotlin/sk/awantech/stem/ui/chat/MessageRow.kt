@@ -6,27 +6,35 @@ import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
@@ -37,6 +45,7 @@ import sk.awantech.stem.core.wire.ActivityItem
 import sk.awantech.stem.core.wire.ChatMessage
 import sk.awantech.stem.core.wire.SourceRef
 import sk.awantech.stem.ui.activityWords
+import sk.awantech.stem.ui.components.RoundIconButton
 import sk.awantech.stem.ui.markdown.MarkdownView
 import sk.awantech.stem.ui.noticeWords
 import sk.awantech.stem.ui.text
@@ -54,15 +63,22 @@ internal fun copyText(context: Context, text: String) {
 internal fun MessageRow(message: ChatMessage, format: String?, onParsed: () -> Unit) {
     when (message.role) {
         "user" -> UserMessage(message)
-        "system" -> Text(
-            "ⓘ ${message.notice?.let { noticeWords(it).text() } ?: message.content}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
+        "system" -> Row(
+            Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.extraSmall)
                 .padding(10.dp),
-        )
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val color = MaterialTheme.colorScheme.onSurfaceVariant
+            Icon(painterResource(R.drawable.ic_info), null, Modifier.size(16.dp), tint = color)
+            Text(
+                message.notice?.let { noticeWords(it).text() } ?: message.content,
+                style = MaterialTheme.typography.bodySmall,
+                color = color,
+            )
+        }
         else -> AssistantMessage(message, format, onParsed)
     }
 }
@@ -70,22 +86,32 @@ internal fun MessageRow(message: ChatMessage, format: String?, onParsed: () -> U
 @Composable
 private fun UserMessage(message: ChatMessage) {
     Column(
-        Modifier.fillMaxWidth().padding(start = 40.dp),
+        Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         message.attachments.orEmpty().forEach {
-            Text("📎 ${it.name ?: stringResource(R.string.file_label)}", style = MaterialTheme.typography.bodySmall)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(R.drawable.ic_paperclip), null, Modifier.size(16.dp))
+                Text(it.name ?: stringResource(R.string.file_label), style = MaterialTheme.typography.bodySmall)
+            }
         }
         if (message.content.isNotEmpty()) {
-            SelectionContainer {
-                Text(
-                    message.content,
-                    modifier = Modifier
-                        .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(16.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                SelectionContainer {
+                    Text(
+                        message.content,
+                        modifier = Modifier
+                            .fillMaxWidth(0.8f)
+                            .wrapContentWidth(Alignment.End)
+                            .background(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.shapes.large)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
             }
         }
         if (message.steered == true) {
@@ -119,9 +145,11 @@ private fun AssistantMessage(message: ChatMessage, format: String?, onParsed: ()
         }
         message.sources?.takeIf { it.isNotEmpty() }?.let { SourcesList(it) }
         if (message.content.isNotEmpty()) {
-            TextButton(onClick = { copyText(context, MdxCopy.markdown(message.content)) }) {
-                Text(stringResource(R.string.copy), style = MaterialTheme.typography.labelMedium)
-            }
+            RoundIconButton(
+                R.drawable.ic_copy,
+                stringResource(R.string.copy_reply),
+                onClick = { copyText(context, MdxCopy.markdown(message.content)) },
+            )
         }
     }
 }
@@ -135,29 +163,55 @@ private fun ActivityList(items: List<ActivityItem>) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         val summary = items.singleOrNull()?.let { activityWords(it).text() }
             ?: pluralStringResource(R.plurals.activity_steps, items.size, items.size)
-        val failed = if (items.any { it.status == "error" }) " ⚠" else ""
-        Text(
-            "🔧 $summary$failed ${if (open) "▴" else "▾"}",
-            style = style,
-            color = color,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.clickable { open = !open },
-        )
+        val openState = stringResource(if (open) R.string.expanded else R.string.collapsed)
+        Row(
+            Modifier.clickable(role = Role.Button) { open = !open }.semantics { stateDescription = openState },
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(painterResource(R.drawable.ic_wrench), null, Modifier.size(16.dp), tint = color)
+            Text(
+                summary,
+                style = style,
+                color = color,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                // Leaves room for the icons behind a long summary.
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (items.any { it.status == "error" }) {
+                Icon(
+                    painterResource(R.drawable.ic_alert),
+                    stringResource(R.string.warning),
+                    Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
+            val chevron = if (open) R.drawable.ic_chevron_up else R.drawable.ic_chevron_down
+            Icon(painterResource(chevron), null, Modifier.size(16.dp), tint = color)
+        }
         if (open) {
             items.forEach {
-                val mark = when (it.status) {
-                    "error" -> "✕"
-                    "running" -> "◌"
-                    else -> "✓"
+                val (icon, label) = when (it.status) {
+                    "error" -> R.drawable.ic_x to R.string.step_failed
+                    "running" -> R.drawable.ic_loader to R.string.step_running
+                    else -> R.drawable.ic_check to R.string.step_done
                 }
-                Text(
-                    "$mark ${activityWords(it).text()}",
-                    style = style,
-                    color = if (it.status == "error") MaterialTheme.colorScheme.error else color,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                val stepColor = if (it.status == "error") MaterialTheme.colorScheme.error else color
+                Row(
+                    Modifier.semantics(mergeDescendants = true) {},
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(painterResource(icon), stringResource(label), Modifier.size(16.dp), tint = stepColor)
+                    Text(
+                        activityWords(it).text(),
+                        style = style,
+                        color = stepColor,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -166,7 +220,7 @@ private fun ActivityList(items: List<ActivityItem>) {
 /** The web pages a reply drew on: the site without "www." and the page title. */
 @Composable
 private fun SourcesList(sources: List<SourceRef>) {
-    val linkStyles = TextLinkStyles()
+    val linkStyles = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary))
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(stringResource(R.string.sources), style = MaterialTheme.typography.labelMedium)
         sources.take(8).forEach { source ->
@@ -182,7 +236,7 @@ private fun SourcesList(sources: List<SourceRef>) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .widthIn(max = 480.dp)
-                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.extraSmall)
                     .padding(10.dp),
             )
         }

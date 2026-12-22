@@ -1,5 +1,11 @@
 package sk.awantech.stem.ui.chat
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +25,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,8 +47,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -54,15 +64,30 @@ import sk.awantech.stem.core.chat.ActivityLabel
 import sk.awantech.stem.core.net.ConnectionStatus
 import sk.awantech.stem.core.send.SendStatus
 import sk.awantech.stem.ui.Route
+import sk.awantech.stem.ui.components.EmptyState
+import sk.awantech.stem.ui.components.FloatingBar
+import sk.awantech.stem.ui.components.RoundIconButton
+import sk.awantech.stem.ui.components.StemMark
+import sk.awantech.stem.ui.components.animationsEnabled
 import sk.awantech.stem.ui.labelWords
 import sk.awantech.stem.ui.markdown.rememberReplyUriHandler
 import sk.awantech.stem.ui.problemWords
 import sk.awantech.stem.ui.text
 import java.io.IOException
 
+// A new chat keeps its route after the first send, so a known thread means it is no longer empty;
+// without that check a failed reload (offline) would show the empty state in a chat with history.
+internal fun showNewChatEmpty(
+    isNewChat: Boolean,
+    hasThread: Boolean,
+    messageCount: Int,
+    loading: Boolean,
+    working: Boolean,
+): Boolean = isNewChat && !hasThread && messageCount == 0 && !loading && !working
+
 /** A chat, or a new one, which becomes a chat on its first send. */
 @Composable
-fun ChatScreen(session: Session, route: Route, drafts: DraftStore, open: (Route) -> Unit) {
+fun ChatScreen(session: Session, route: Route, drafts: DraftStore, open: (Route) -> Unit, onBack: () -> Unit) {
     val folderId = (route as? Route.NewChat)?.folderId
     // Saved, so that a new chat that has become one opens as that chat again.
     var knownThread by rememberSaveable { mutableStateOf((route as? Route.Chat)?.threadId) }
@@ -120,42 +145,59 @@ fun ChatScreen(session: Session, route: Route, drafts: DraftStore, open: (Route)
         tail = listOf(endIndex, state.messages.lastOrNull(), state.activityLabel, parsedReplies),
     )
 
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-            val row = chats.find { it.threadId == threadId }
-            Text(
-                // A listed chat without a title is a new one.
-                row?.displayTitle ?: stringResource(
-                    if (row != null || threadId == null) R.string.new_chat_title else R.string.chat_title,
-                ),
-                style = MaterialTheme.typography.titleLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (state.isPrivate) {
-                Text(stringResource(R.string.private_chat), style = MaterialTheme.typography.labelMedium)
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            FloatingBar {
+                RoundIconButton(R.drawable.ic_chevron_left, stringResource(R.string.back), onBack)
+            }
+            Column(Modifier.weight(1f)) {
+                val row = chats.find { it.threadId == threadId }
+                Text(
+                    // A listed chat without a title is a new one.
+                    row?.displayTitle ?: stringResource(
+                        if (row != null || threadId == null) R.string.new_chat_title else R.string.chat_title,
+                    ),
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (state.isPrivate) {
+                    Text(stringResource(R.string.private_chat), style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
         val uriHandler = rememberReplyUriHandler(open)
         CompositionLocalProvider(LocalUriHandler provides uriHandler) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                if (state.loading) {
-                    item(key = "loading") {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            val loading = stringResource(R.string.chat_loading)
-                            CircularProgressIndicator(Modifier.semantics { contentDescription = loading })
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    if (state.loading) {
+                        item(key = "loading") {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                val loading = stringResource(R.string.chat_loading)
+                                CircularProgressIndicator(
+                                    Modifier.semantics { contentDescription = loading },
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                         }
                     }
+                    items(state.messages, key = { it.id }) { message -> MessageRow(message, state.format) { parsedReplies++ } }
+                    if (activity) item(key = "activity") { LiveActivity(state.activityLabel) }
+                    // What the list scrolls to: a tall last message would otherwise show its top.
+                    item(key = "end") { Spacer(Modifier.height(1.dp)) }
                 }
-                items(state.messages, key = { it.id }) { message -> MessageRow(message, state.format) { parsedReplies++ } }
-                if (activity) item(key = "activity") { LiveActivity(state.activityLabel) }
-                // What the list scrolls to: a tall last message would otherwise show its top.
-                item(key = "end") { Spacer(Modifier.height(1.dp)) }
+                if (showNewChatEmpty(route is Route.NewChat, knownThread != null, state.messages.size, state.loading, working = activity)) {
+                    EmptyState(null, Modifier.align(Alignment.Center))
+                }
             }
         }
 
@@ -243,8 +285,21 @@ private fun FollowEnd(list: LazyListState, endIndex: Int, userMessages: Int, tai
 /** "Thinking" or the tool running right now. */
 @Composable
 private fun LiveActivity(label: ActivityLabel?) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+    val alpha = if (animationsEnabled()) {
+        rememberInfiniteTransition().animateFloat(
+            initialValue = 0.5f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
+        )
+    } else {
+        null
+    }
+    Row(
+        Modifier.graphicsLayer { this.alpha = alpha?.value ?: 1f },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        StemMark(16.dp)
         Text(
             label?.let { labelWords(it).text() } ?: stringResource(R.string.chat_working),
             style = MaterialTheme.typography.bodySmall,
@@ -257,13 +312,25 @@ private fun LiveActivity(label: ActivityLabel?) {
 
 @Composable
 private fun ErrorBanner(text: String, dismiss: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .background(colors.errorContainer, MaterialTheme.shapes.small)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(painterResource(R.drawable.ic_alert), null, Modifier.size(16.dp), tint = colors.onErrorContainer)
         Text(
-            "⚠ $text",
+            text,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
+            color = colors.onErrorContainer,
             modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = dismiss) { Text(stringResource(R.string.chat_error_dismiss)) }
+        TextButton(
+            onClick = dismiss,
+            colors = ButtonDefaults.textButtonColors(contentColor = colors.onErrorContainer),
+        ) { Text(stringResource(R.string.chat_error_dismiss)) }
     }
 }

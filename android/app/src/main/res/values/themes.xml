@@ -3,5 +3,7 @@
     <style name="Theme.Stem" parent="android:Theme.DeviceDefault.DayNight">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/stem_content</item>
+        <item name="android:windowSplashScreenBackground">@color/stem_content</item>
     </style>
 </resources>

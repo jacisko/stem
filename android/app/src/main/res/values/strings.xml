@@ -71,16 +71,27 @@
         <item quantity="one">%1$d unread</item>
         <item quantity="other">%1$d unread</item>
     </plurals>
-    <string name="status_live">Live</string>
     <string name="status_connected">Connected</string>
     <string name="status_connecting">Connecting</string>
     <string name="status_offline">Offline</string>
     <string name="status_unpaired">Unpaired</string>
+    <string name="state_running">Running</string>
+    <string name="state_unread">Unread</string>
+    <string name="step_done">Done</string>
+    <string name="step_failed">Failed</string>
+    <string name="step_running">Running</string>
+    <string name="warning">Warning</string>
+    <string name="queued">Queued</string>
+    <string name="steering">Steering</string>
 
     <string name="settings_server">Server</string>
     <string name="settings_address">Address</string>
     <string name="settings_status">Status</string>
     <string name="settings_version">Version</string>
+    <string name="settings_group_log">Log</string>
+    <string name="settings_group_phone">This phone</string>
+    <string name="settings_group_about">About</string>
+    <string name="licences">Licences</string>
     <string name="export_log">Export log</string>
     <string name="export_log_failed">The log couldn\'t be exported.</string>
     <string name="unpair_phone">Unpair this phone</string>
@@ -107,6 +118,8 @@
     <string name="new_chat_placeholder">Ask anything</string>
     <string name="send">Send</string>
     <string name="stop">Stop</string>
+    <string name="back">Back</string>
+    <string name="copy_reply">Copy reply</string>
     <string name="draft_not_saved">Couldn\'t save your draft on this phone.</string>
     <string name="send_not_saved">Couldn\'t save your message on this phone, so it wasn\'t sent.</string>
     <string name="action_not_saved">Couldn\'t save on this phone. Try again.</string>
@@ -156,4 +169,6 @@
     <string name="approval_always_allow">Always allow</string>
     <string name="approval_deny">Deny</string>
     <string name="approval_open">Open</string>
+    <string name="expanded">Expanded</string>
+    <string name="collapsed">Collapsed</string>
 </resources>

@@ -1,6 +1,7 @@
 package sk.awantech.stem.ui
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -77,14 +78,16 @@ private fun Screen(app: AppModel, session: Session, route: Route) {
         Route.Chats -> ChatListScreen(session, folderId = null, open)
         is Route.Folder -> ChatListScreen(session, route.id, open)
         Route.Settings -> SettingsScreen(app, session)
-        is Route.Chat, is Route.NewChat -> ChatScreen(session, route, app.drafts, open)
+        is Route.Chat, is Route.NewChat ->
+            ChatScreen(session, route, app.drafts, open, onBack = { app.backStack.remove(route) })
         Route.DictationLanguages -> Placeholder(R.string.dictation_languages_title)
     }
 }
 
 @Composable
 private fun Placeholder(@StringRes title: Int) {
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
+    val background = MaterialTheme.colorScheme.background
+    Column(Modifier.fillMaxSize().background(background).safeDrawingPadding().padding(16.dp)) {
         Text(stringResource(title), style = MaterialTheme.typography.headlineMedium)
     }
 }
@@ -92,7 +95,7 @@ private fun Placeholder(@StringRes title: Int) {
 @Composable
 private fun Unpaired(onPairAgain: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(32.dp),
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding().padding(32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
