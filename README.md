@@ -180,6 +180,8 @@ By default Stem runs on your computer. Move it to a VPS with Docker and Caddy, o
 
 The iPhone app (beta) pairs with a server Stem by scanning the QR code from Settings → Server → Devices → Pair a phone. It has your chats, with the same tables and diagrams, plus mail from your personas, dictation and the approvals Stem is waiting on. New chats can go to a persona that is open to phones.
 
+An Android app, ported from the iPhone one, is being built; see [android/README.md](android/README.md).
+
 <table>
   <tr>
     <td width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ios-chats-dark.png"><img alt="The Chats tab on iPhone listing four chats, three marked unread" src="docs/screenshots/ios-chats-light.png"></picture></td>

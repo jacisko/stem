@@ -1,0 +1,97 @@
+# Stem for Android
+
+A native Android port of the iPhone app in `ios/`. Ported from Stem 0.8.1 (`v0.8.1`).
+
+Milestone 1 is built: pairing, the chat list with folders, settings and unpairing, the chat screen with streaming, Send and Stop, safe sending, readable replies (MDX shown as text) and command approvals. [PARITY.md](PARITY.md) lists what is planned for each iOS file.
+
+There are two modules. `core` is plain Kotlin with no Android dependency, and `app` is the Android app. It needs Android 13 or later.
+
+## Build
+
+You need a JDK (the one bundled with Android Studio works) and the Android SDK. Point Gradle at the SDK with `ANDROID_HOME`, or with `sdk.dir` in `android/local.properties`. Run these from `android/`. On Windows use `.\gradlew.bat` in place of `./gradlew`.
+
+```
+./gradlew :app:assembleDebug :app:lintDebug
+./gradlew :app:installDebug
+```
+
+## Test
+
+```
+./gradlew :core:test
+./gradlew :app:testDebugUnitTest
+./gradlew :app:connectedDebugAndroidTest
+```
+
+The first two run on the computer, the last on a connected phone.
+
+### Against a local Stem
+
+Never test against your real server. Run a separate Stem with the scripted fake backend and its own state folder, from the repo root after `npm run build`:
+
+```
+STEM_E2E=1 STEM_STATE_DIR=$HOME/stem-test-state STEM_SERVER_PORT=18099 node dist/main/server.js
+adb reverse tcp:18099 tcp:18099
+STEM_STATE_DIR=$HOME/stem-test-state node dist/main/server.js pair --label "Test phone"
+```
+
+The last command prints a pairing code. In the debug app, enter `http://127.0.0.1:18099` and the code.
+
+A message that contains a marker makes the fake backend act it out, for example `[e2e:slow]` (a slow reply), `[e2e:hang]` (a reply that runs until stopped), `[e2e:slowstart]` (a start that takes 2.5 s) and `[e2e:exec]` (a command that needs approval). The full list is in `src/server/backend/fake.ts`.
+
+For `[e2e:exec]` to show an approval card, set the approval mode to `manual`. Stop the server, then in `$HOME/stem-test-state/settings.json` set:
+
+```json
+"exec": { "approvalMode": "manual" }
+```
+
+Keep the other keys of `exec`. The values are `assisted` (the default: allowlist, then a model judges, then a card), `manual` (allowlist, then a card) and `yolo` (no card).
+
+The fake backend differs from a real one in ways that show up in the app:
+
+- Its replies carry no `runtimeTurnId`, so after a lost send the app says "Stem received this but did not finish" even when the reply arrived. With a real model the reply is found.
+- Chats live in memory, but titles are saved by thread ID. After a restart it numbers threads from 1 again, so a new chat can show an old chat's title.
+
+To test with a real model, run a second Stem on another port with its own state folder, sign it in to a provider (the server-only Stem has no screen for this; call the `auth:providerLogin` RPC with `["anthropic"]` and open the link it sends as an `auth:event` on `/events`), and pair the phone with it the same way. It uses your provider's quota.
+
+## Variants and signing
+
+| Variant | App ID | Server address |
+| --- | --- | --- |
+| `debug` | `stem.applicationId` plus `.debug` | HTTPS, and HTTP to `127.0.0.1` or `localhost` |
+| `release` | `stem.applicationId` | HTTPS only |
+
+`stem.applicationId` defaults to `sk.awantech.stem.dev`.
+
+To sign `release`, set all four properties in your own Gradle settings (`~/.gradle/gradle.properties`), never in the repo:
+
+```
+stem.signing.storeFile=/path/to/your.keystore
+stem.signing.storePassword=...
+stem.signing.keyAlias=...
+stem.signing.keyPassword=...
+```
+
+Without them `./gradlew :app:assembleRelease` builds an unsigned APK.
+
+## Pair
+
+Pairing works like the iPhone app's:
+
+1. On a computer connected to your Stem server, open Settings, Server, Devices, Pair a phone.
+2. On the phone, scan the QR code, open the `stem://pair` link, or type the address and code.
+3. Check the server's host name and confirm.
+
+## Differences from iOS
+
+| Difference | Reason |
+| --- | --- |
+| Unsettled sends are saved to disk | Android may end the app at any time |
+| The app checks the server before it resends, and resends only with a live event stream | Fewer double runs after a server restart |
+| 502, 503, 504 and foreign answers count as "unknown" | A proxy error does not prove that Stem did nothing |
+| The confirmation "I'll remember that" stays visible while the chat is open | iOS shows it and then drops it when it reloads the history |
+| Late history answers are dropped | They could overwrite newer messages |
+| No draft prefetch | It can send unsent text to the AI provider |
+| New chats use plain Markdown until the MDX components are ported | The components do not exist yet |
+| Planned, not built yet: dictation defaults to English | The phone may be set to a language it cannot recognize on the device |
+| Release builds do not allow plain HTTP at all | iOS allows it to the phone itself, which only testing needs |

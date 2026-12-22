@@ -1,0 +1,105 @@
+package sk.awantech.stem.core
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import sk.awantech.stem.core.chat.Draft
+import sk.awantech.stem.core.fake.FakeClock
+import sk.awantech.stem.core.fake.FakeStemServer
+import sk.awantech.stem.core.fake.MemoryChatListCache
+import sk.awantech.stem.core.fake.MemoryDraftStore
+import sk.awantech.stem.core.fake.MemoryEventLog
+import sk.awantech.stem.core.fake.MemorySendRecordStore
+import sk.awantech.stem.core.fake.StartMode
+import sk.awantech.stem.core.net.ConnectionStatus
+import sk.awantech.stem.core.send.SendRecord
+import sk.awantech.stem.core.send.SendStatus
+import sk.awantech.stem.core.wire.Channels
+import sk.awantech.stem.core.wire.StartTurnInput
+
+class SessionTest {
+    private val server = FakeStemServer()
+    private val records = MemorySendRecordStore()
+    private val clock = FakeClock(1_000_000)
+
+    @After fun closeServer() = server.close()
+
+    private fun test(block: suspend (Session) -> Unit) = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val session = Session(
+            server.creds, MemoryDraftStore(), records, MemoryChatListCache(), clock, MemoryEventLog(), scope,
+        )
+        try {
+            withTimeout(20_000) { block(session) }
+        } finally {
+            session.close()
+            scope.cancel()
+        }
+    }
+
+    private fun starts() = server.rpcs.count { it.channel == Channels.BACKEND_START_TURN }
+
+    @Test fun anActionOutlivesItsCallerAndEndsWithTheSession() = test { session ->
+        val finish = CompletableDeferred<Unit>()
+        val done = CompletableDeferred<Unit>()
+        coroutineScope {
+            launch { session.launch { finish.await(); done.complete(Unit) } }
+        }
+        finish.complete(Unit)
+        done.await()
+
+        session.close()
+        var ran = false
+        session.launch { ran = true }
+        delay(100)
+        assertEquals(false, ran)
+    }
+
+    @Test fun aLostAnswerInBackgroundWaitsForTheForeground() = test { session ->
+        session.start()
+        session.connection.status.first { it == ConnectionStatus.Live }
+        session.connection.background()
+        server.startMode = StartMode.DropAnswer
+
+        session.sends.send("thread-9", Draft("d1", "hello"), "thread-9", null, null)
+        session.sends.sends.first { it.singleOrNull() is SendStatus.Checking }
+        delay(300)
+        assertEquals(1L, session.connection.snapshots.value)
+        assertEquals(1, starts())
+
+        session.connection.foreground()
+        session.sends.sends.first { it.singleOrNull() is SendStatus.Accepted }
+        assertEquals(1, starts())
+    }
+
+    @Test fun aSessionStartedInBackgroundSettlesItsSendsInTheForeground() = test { session ->
+        records.save(
+            SendRecord(
+                turnId = "turn-1",
+                input = StartTurnInput("hello", "thread-9", "turn-1"),
+                draftKey = "thread-9",
+                draftId = "d1",
+                firstAttemptMs = clock.now,
+            ),
+        )
+        session.connection.background()
+        session.start()
+        delay(300)
+        assertEquals(0L, session.connection.snapshots.value)
+        assertEquals(0, server.rpcs.size)
+
+        session.connection.foreground()
+        session.sends.sends.first { it.singleOrNull() is SendStatus.Accepted }
+        assertEquals(1, server.turnsStarted("turn-1"))
+    }
+}

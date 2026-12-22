@@ -150,3 +150,19 @@ jobs:
           cache-dependency-path: relay/go.sum
       - run: go vet ./...
       - run: go test ./...
+
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      # A commit made on Windows does not record the executable bit.
+      - run: chmod +x gradlew
+      - run: ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug

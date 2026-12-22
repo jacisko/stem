@@ -1,0 +1,140 @@
+package sk.awantech.stem.ui.chat
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import sk.awantech.stem.core.DraftStore
+import sk.awantech.stem.core.chat.Draft
+import sk.awantech.stem.storage.FileDraftStore
+import java.io.IOException
+
+class DraftFieldTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private val store by lazy { FileDraftStore(folder.newFolder("drafts")) }
+    private var ids = 0
+
+    private fun field(key: String = "chat:t1", drafts: DraftStore = store) = DraftField(key, drafts) { "id${++ids}" }
+
+    private fun failingSaves() = object : DraftStore by store {
+        override fun save(key: String, draft: Draft) = throw IOException("disk full")
+    }
+
+    @Test fun startsFromTheStoredDraft() {
+        store.save("chat:t1", Draft("a", "half typed"))
+        assertEquals(Draft("a", "half typed"), field().draft)
+    }
+
+    @Test fun everyChangeIsSavedUnderOneId() {
+        val field = field()
+        val id = field.draft.id
+        assertTrue(field.edit("he"))
+        assertTrue(field.edit("hello"))
+        assertEquals(Draft(id, "hello"), store.load("chat:t1"))
+    }
+
+    @Test fun aChangeThatCannotBeSavedStaysInTheField() {
+        val field = field(drafts = failingSaves())
+        assertFalse(field.edit("hello"))
+        assertEquals("hello", field.draft.text)
+    }
+
+    @Test fun aSendThatTookTheDraftEmptiesTheField() {
+        val field = field()
+        field.edit("  hello \n")
+        val before = field.draft.id
+        var sent: Draft? = null
+        assertTrue(
+            field.send {
+                sent = it
+                store.delete("chat:t1", it.id)
+            },
+        )
+        assertEquals(Draft(before, "hello"), sent)
+        assertEquals("", field.draft.text)
+        assertNotEquals(before, field.draft.id)
+    }
+
+    @Test fun aSendThatDidNotStartKeepsTheDraft() {
+        val field = field()
+        field.edit("hello ")
+        assertTrue(field.send { })
+        assertEquals("hello ", field.draft.text)
+        assertEquals("hello ", store.load("chat:t1")?.text)
+    }
+
+    @Test fun aSendThatCannotBeRecordedKeepsTheDraft() {
+        val field = field()
+        field.edit("hello")
+        assertFalse(field.send { throw IOException("disk full") })
+        assertEquals("hello", field.draft.text)
+        assertEquals("hello", store.load("chat:t1")?.text)
+    }
+
+    @Test fun nothingIsSentWhenTheDraftCannotBeSaved() {
+        val field = field(drafts = failingSaves())
+        field.edit("hello")
+        var calls = 0
+        assertFalse(field.send { calls++ })
+        assertEquals(0, calls)
+        assertEquals("hello", field.draft.text)
+    }
+
+    @Test fun takesBackTextASendReturned() {
+        val field = field()
+        field.edit("next")
+        store.save("chat:t1", Draft("r", "first\nnext", restoredFromTurnId = "turn-1"))
+        field.adoptRestored(emptySet())
+        assertEquals("first\nnext", field.draft.text)
+        assertEquals("r", field.draft.id)
+    }
+
+    @Test fun otherStoredDraftsDoNotReplaceTheField() {
+        val field = field()
+        field.edit("mine")
+        store.save("chat:t1", Draft("other", "theirs"))
+        field.adoptRestored(emptySet())
+        assertEquals("mine", field.draft.text)
+    }
+
+    @Test fun aNewChatDraftMovesToItsChat() {
+        val field = field("chat:new")
+        field.edit("and then")
+        val id = field.draft.id
+        field.moveTo("chat:t9")
+        assertNull(store.load("chat:new"))
+        assertEquals(Draft(id, "and then"), store.load("chat:t9"))
+        assertEquals("and then", field.draft.text)
+    }
+
+    @Test fun movingKeepsWhatTheChatAlreadyHolds() {
+        store.save("chat:t9", Draft("x", "already here"))
+        val field = field("chat:new")
+        field.moveTo("chat:t9")
+        assertEquals(Draft("x", "already here"), field.draft)
+    }
+
+    /** A send from a new chat returns its text to that key, also after the chat has its own. */
+    @Test fun takesBackANewChatSendOfThisScreen() {
+        val field = field("chat:t9")
+        field.edit("more")
+        store.save("chat:new", Draft("r", "first", restoredFromTurnId = "turn-1"))
+        field.adoptRestored(setOf("turn-1"))
+        assertEquals("first\nmore", field.draft.text)
+        assertEquals("first\nmore", store.load("chat:t9")?.text)
+        assertNull(store.load("chat:new"))
+    }
+
+    @Test fun leavesAnotherNewChatsReturnedTextAlone() {
+        val field = field("chat:t9")
+        store.save("chat:new", Draft("r", "theirs", restoredFromTurnId = "turn-2"))
+        field.adoptRestored(setOf("turn-1"))
+        assertEquals("", field.draft.text)
+        assertEquals("theirs", store.load("chat:new")?.text)
+    }
+}

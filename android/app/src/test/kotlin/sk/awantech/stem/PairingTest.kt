@@ -1,0 +1,337 @@
+package sk.awantech.stem
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import sk.awantech.stem.core.Clock
+import sk.awantech.stem.core.CredentialStore
+import sk.awantech.stem.core.EventLog
+import sk.awantech.stem.core.Session
+import sk.awantech.stem.core.chat.Draft
+import sk.awantech.stem.core.net.Problem
+import sk.awantech.stem.core.send.SendRecord
+import sk.awantech.stem.core.send.SendStatus
+import sk.awantech.stem.core.wire.ChatListResult
+import sk.awantech.stem.core.wire.Credentials
+import sk.awantech.stem.core.wire.InboxState
+import sk.awantech.stem.core.wire.StartTurnInput
+import sk.awantech.stem.storage.FileChatListCache
+import sk.awantech.stem.storage.FileDraftStore
+import sk.awantech.stem.storage.FileSendRecordStore
+import java.io.IOException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/** A server that accepts one pairing code and notes what it is asked. */
+private class PairServer(private val name: String) : AutoCloseable {
+    /** When set, `/events` is served and every turn started is left without an answer. */
+    @Volatile var dropsTurns = false
+
+    val requests = mutableListOf<String>()
+    private val server = MockWebServer()
+
+    init {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.url.encodedPath
+                val body = request.body?.utf8().orEmpty()
+                synchronized(requests) { requests.add("$path $body") }
+                return when {
+                    path == "/pair" && "GOODCODE" in body ->
+                        MockResponse(body = """{"ok":true,"result":{"deviceId":"device-$name","token":"token-$name"}}""")
+                    path == "/pair" -> MockResponse(code = 401, body = """{"ok":false,"error":"that code has expired"}""")
+                    dropsTurns && path == "/events" -> openStream()
+                    dropsTurns && "backend:startTurn" in body -> MockResponse(code = 502)
+                    path == "/rpc" -> MockResponse(body = """{"ok":true,"result":null}""")
+                    else -> MockResponse(code = 404, body = """{"ok":false,"error":"not found"}""")
+                }
+            }
+        }
+        server.start()
+    }
+
+    /** One snapshot, then a stream that stays open. */
+    private fun openStream(): MockResponse {
+        val snapshot = "event: snapshot\ndata: {\"liveTurns\":[],\"execApprovals\":[]}\n\n"
+        return MockResponse.Builder()
+            .body(snapshot + ": later\n")
+            .throttleBody(snapshot.length.toLong(), 30, TimeUnit.SECONDS)
+            .build()
+    }
+
+    val url = server.url("/").toString().trimEnd('/')
+    fun seen(text: String) = synchronized(requests) { requests.any { text in it } }
+    fun count(text: String) = synchronized(requests) { requests.count { text in it } }
+    override fun close() = server.close()
+}
+
+private class MemoryCredentials : CredentialStore {
+    var stored: Credentials? = null
+    var failSave = false
+    override fun load() = stored
+    override fun save(c: Credentials) {
+        if (failSave) throw IOException("disk full")
+        stored = c
+    }
+    override fun clear() {
+        stored = null
+    }
+}
+
+private object NoLog : EventLog {
+    override fun log(event: String, ids: Map<String, String>, numbers: Map<String, Long>) = Unit
+}
+
+private object TestClock : Clock {
+    override fun nowMs() = System.currentTimeMillis()
+    override fun elapsedMs() = System.nanoTime() / 1_000_000
+}
+
+class PairingTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private val a = PairServer("a")
+    private val b = PairServer("b")
+    private val thread: ExecutorCoroutineDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val scope = CoroutineScope(SupervisorJob() + thread)
+    private val credentials = MemoryCredentials()
+    private lateinit var drafts: FileDraftStore
+    private lateinit var records: FileSendRecordStore
+    private lateinit var cache: FileChatListCache
+    private var forgotten = 0
+
+    @Before
+    fun setUp() {
+        drafts = FileDraftStore(folder.newFolder("drafts"))
+        records = FileSendRecordStore(folder.newFolder("sends"))
+        cache = FileChatListCache(folder.newFolder("cache"))
+    }
+
+    @After
+    fun tearDown() {
+        scope.cancel()
+        thread.close()
+        a.close()
+        b.close()
+    }
+
+    private fun pairing() = Pairing(
+        credentials, drafts, records, cache, scope,
+        allowLoopbackHttp = true,
+        openSession = { Session(it, drafts, records, cache, TestClock, NoLog, scope).apply { start() } },
+        onForgotten = { forgotten++ },
+    )
+
+    private fun onThread(block: suspend () -> Unit) = runBlocking { withContext(thread) { block() } }
+
+    private fun record(state: SendRecord.State = SendRecord.State.Sending, serverUrl: String? = null) = SendRecord(
+        turnId = "turn-1",
+        input = StartTurnInput("hello", "thread-1", "turn-1"),
+        draftKey = "thread-1",
+        draftId = "draft-1",
+        firstAttemptMs = System.currentTimeMillis(),
+        state = state,
+        serverUrl = serverUrl,
+    )
+
+    private fun leaveData() {
+        drafts.save("new", Draft("draft-2", "unsent"))
+        cache.save("device-a", ChatListResult(emptyList(), null, InboxState()))
+    }
+
+    private suspend fun await(condition: () -> Boolean) = withTimeout(5_000) { while (!condition()) delay(10) }
+
+    @Test
+    fun pairingSavesCredentialsAndOpensASession() = onThread {
+        val pairing = pairing()
+        assertNull(pairing.session.value)
+        assertNull(pairing.connect(a.url, "good-code"))
+        assertEquals("device-a", credentials.stored?.deviceId)
+        assertEquals("device-a", pairing.session.value?.creds?.deviceId)
+    }
+
+    @Test
+    fun storedCredentialsOpenASessionAtStart() = onThread {
+        credentials.stored = Credentials(a.url, "device-a", "token-a")
+        assertNotNull(pairing().session.value)
+    }
+
+    @Test
+    fun aRefusedCodeChangesNothing() = onThread {
+        val pairing = pairing()
+        pairing.connect(a.url, "good-code")
+        leaveData()
+        val session = pairing.session.value
+
+        assertEquals(Problem.Server("that code has expired"), pairing.connect(b.url, "BADCODE2"))
+
+        assertSame(session, pairing.session.value)
+        assertEquals("device-a", credentials.stored?.deviceId)
+        assertNotNull(drafts.load("new"))
+        assertNotNull(cache.load("device-a"))
+    }
+
+    @Test
+    fun plainHttpToAnotherHostIsRefusedBeforeAnyRequest() = onThread {
+        val pairing = pairing()
+        assertEquals(Problem.NotHttps, pairing.connect("http://stem.example", "good-code"))
+        assertNull(pairing.session.value)
+    }
+
+    @Test
+    fun switchingDeletesOpenSendsAndRevokesTheOldDevice() = onThread {
+        val pairing = pairing()
+        pairing.connect(a.url, "good-code")
+        leaveData()
+        records.save(record())
+
+        assertNull(pairing.connect(b.url, "good-code"))
+
+        assertEquals("device-b", pairing.session.value?.creds?.deviceId)
+        assertTrue(records.all().isEmpty())
+        assertNull(drafts.load("new"))
+        assertNull(cache.load("device-a"))
+        await { a.seen("devices:revoke") }
+        assertTrue(!b.seen("backend:startTurn"))
+    }
+
+    @Test
+    fun aSendBeingCheckedWhenTheServerIsSwitchedIsDroppedForGood() = onThread {
+        a.dropsTurns = true
+        val pairing = pairing()
+        pairing.connect(a.url, "good-code")
+        val old = pairing.session.value!!
+        old.sends.send("thread-1", Draft("draft-1", "hello"), "thread-1", null, null)
+        // Sent, resent on the fresh snapshot, and now waiting out the time between resends.
+        await { a.count("backend:startTurn") == 2 && old.sends.sends.value.any { it is SendStatus.Checking } }
+
+        assertNull(pairing.connect(b.url, "good-code"))
+        // Longer than the wait between two resends.
+        delay(5_500)
+
+        assertTrue(records.all().isEmpty())
+        assertEquals(2, a.count("backend:startTurn"))
+        assertTrue(!b.seen("backend:startTurn"))
+    }
+
+    @Test
+    fun aSwitchThatCannotBeSavedKeepsTheOldPairingAndItsSends() = onThread {
+        val pairing = pairing()
+        pairing.connect(a.url, "good-code")
+        leaveData()
+        records.save(record(SendRecord.State.AskUser))
+        val session = pairing.session.value
+        credentials.failSave = true
+
+        assertEquals(Problem.PairingNotSaved, pairing.connect(b.url, "good-code"))
+
+        assertSame(session, pairing.session.value)
+        assertEquals(1, records.all().size)
+        assertNotNull(drafts.load("new"))
+    }
+
+    @Test
+    fun sendsLeftByAPairingThatIsGoneAreNotResentOnTheirOwn() = onThread {
+        records.save(record(serverUrl = b.url))
+        val pairing = pairing()
+
+        assertNull(pairing.connect(b.url, "good-code"))
+
+        assertEquals(listOf(SendRecord.State.AskUser), records.all().map { it.state })
+        delay(200)
+        assertTrue(!b.seen("backend:startTurn"))
+        assertTrue(!b.seen("chats:history"))
+    }
+
+    @Test
+    fun sendsLeftForAnotherServerAreNotOfferedToThisOne() = onThread {
+        records.save(record(serverUrl = a.url))
+        records.save(record(SendRecord.State.AskUser, serverUrl = a.url).copy(turnId = "turn-2"))
+        records.save(record().copy(turnId = "turn-3"))
+        val pairing = pairing()
+
+        assertNull(pairing.connect(b.url, "good-code"))
+
+        assertTrue(records.all().isEmpty())
+        assertTrue(pairing.session.value!!.sends.sends.value.isEmpty())
+    }
+
+    @Test
+    fun sendsLeftForAnotherServerGoBackToTheirDrafts() = onThread {
+        // The same server paired under another address looks like another
+        // server, and the record is the only copy of the text.
+        records.save(record(serverUrl = a.url).copy(input = StartTurnInput("first", "thread-1", "turn-1")))
+        records.save(
+            record(SendRecord.State.AskUser, serverUrl = a.url)
+                .copy(turnId = "turn-2", input = StartTurnInput("second", null, "turn-2"), draftKey = "new", draftId = "draft-3"),
+        )
+        drafts.save("new", Draft("draft-2", "typed later"))
+        val pairing = pairing()
+
+        assertNull(pairing.connect(b.url, "good-code"))
+
+        assertEquals("first", drafts.load("thread-1")?.text)
+        assertEquals("turn-1", drafts.load("thread-1")?.restoredFromTurnId)
+        assertEquals("second\ntyped later", drafts.load("new")?.text)
+        assertTrue(records.all().isEmpty())
+        delay(200)
+        assertTrue(!b.seen("backend:startTurn"))
+    }
+
+    @Test
+    fun aServerThatCannotBeReachedIsReportedAsSuch() = onThread {
+        val gone = PairServer("gone")
+        val url = gone.url
+        gone.close()
+
+        assertTrue(pairing().connect(url, "good-code") is Problem.Unreachable)
+    }
+
+    @Test
+    fun unpairingDeletesEverythingAndRevokes() = onThread {
+        val pairing = pairing()
+        pairing.connect(a.url, "good-code")
+        leaveData()
+        records.save(record())
+
+        pairing.unpair()
+
+        assertNull(pairing.session.value)
+        assertNull(credentials.stored)
+        assertTrue(records.all().isEmpty())
+        assertNull(drafts.load("new"))
+        assertNull(cache.load("device-a"))
+        assertEquals(1, forgotten)
+        await { a.seen("devices:revoke") }
+    }
+
+    @Test
+    fun pairingGoesOnWhenTheCallerStopsWaiting() = onThread {
+        val pairing = pairing()
+        val caller = scope.launch { pairing.connect(a.url, "good-code") }
+        await { a.seen("/pair") || caller.isCompleted }
+        caller.cancel()
+        await { pairing.session.value != null }
+    }
+}
