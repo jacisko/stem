@@ -43,6 +43,7 @@
     <string name="archive_title">Archive</string>
     <string name="search_chats">Search chats</string>
     <string name="search_folder">Search %1$s</string>
+    <string name="clear_search">Clear search</string>
     <string name="waiting_for_you">Waiting for you</string>
     <string name="not_sent_yet">Not sent yet</string>
     <string name="send_sending">Sending</string>

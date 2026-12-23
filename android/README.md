@@ -119,6 +119,8 @@ Windows PowerShell 5 corrupts the file on `>`, so run these in `cmd` or a POSIX 
 | Warm desktop palette instead of iOS system colours | The app matches Stem on the desktop |
 | Lucide icons instead of SF Symbols | SF Symbols are licensed for Apple platforms only |
 | No tab bar | Android has no Mail feature |
+| Chat list: search, New chat and the menu are at the bottom | Reach with one thumb on a large phone |
+| Approvals and unsent sends are hidden while searching | Keeps the few results near the field |
 | Planned, not built yet: composer extras ("+" menu, attachments, model pills, suggestions) | Deferred to milestones 3 and 4 |
 
 To dictate, tap the message field, then the mic on your keyboard if it has one. The keyboard turns speech into text and decides where the audio goes; the app gets only the text, and Stem gets it when you tap Send.

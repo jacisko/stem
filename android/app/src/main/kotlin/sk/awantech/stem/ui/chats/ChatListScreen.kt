@@ -1,20 +1,23 @@
 package sk.awantech.stem.ui.chats
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -28,8 +31,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
@@ -44,7 +49,7 @@ import sk.awantech.stem.ui.components.EmptyState
  * The chat list at one level of the folder tree (null is the top level):
  * folders first, then the chats filed right there.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChatListScreen(session: Session, folderId: String?, open: (Route) -> Unit) {
     val store = session.chats
@@ -82,8 +87,23 @@ fun ChatListScreen(session: Session, folderId: String?, open: (Route) -> Unit) {
     val folderUnread = remember(chats, folders, inbox, liveTurns, subfolders) {
         subfolders.associate { it.id to store.unreadCount(it.id) }
     }
-    val waiting = if (folderId == null) approvals else emptyList()
-    val unsent = if (folderId == null) notSentYet(sends) else emptyList()
+    // While searching, the sections that ignore the search step aside so the matches stay near the field.
+    val showsSections = folderId == null && query.isEmpty()
+    val waiting = if (showsSections) approvals else emptyList()
+    val unsent = if (showsSections) notSentYet(sends) else emptyList()
+    val listState = rememberLazyListState()
+    // A new search starts from the top. The first run is skipped, so coming back
+    // to the screen keeps the position the list had.
+    var queryShown by remember { mutableStateOf(false) }
+    LaunchedEffect(query) {
+        if (queryShown) listState.scrollToItem(0)
+        queryShown = true
+    }
+    // Back clears a search before it leaves the screen, and leaves the archive before the list.
+    // While the keyboard is up these stay off, so the first Back closes the keyboard.
+    val keyboardUp = WindowInsets.isImeVisible
+    BackHandler(enabled = !keyboardUp && query.isNotEmpty()) { query = "" }
+    BackHandler(enabled = !keyboardUp && query.isEmpty() && showArchived) { showArchived = false }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
         Header(
@@ -93,34 +113,6 @@ fun ChatListScreen(session: Session, folderId: String?, open: (Route) -> Unit) {
                 else -> stringResource(R.string.chats_title)
             },
             status = status,
-            atTop = folderId == null,
-            showArchived = showArchived,
-            onShowArchived = { showArchived = it },
-            onMarkAllRead = {
-                val ids = chats.filter { folderId == null || it.folderId in subtree }.map { it.threadId }
-                session.launch { store.setRead(ids, true) }
-            },
-            onNewChat = { open(Route.NewChat(folderId)) },
-            onSettings = { open(Route.Settings) },
-        )
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = {
-                Text(
-                    folder?.let { stringResource(R.string.search_folder, it.name) }
-                        ?: stringResource(R.string.search_chats),
-                )
-            },
-            singleLine = true,
-            shape = MaterialTheme.shapes.extraLarge,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-            ),
-            leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         )
         PullToRefreshBox(
             isRefreshing = refreshing,
@@ -131,10 +123,19 @@ fun ChatListScreen(session: Session, folderId: String?, open: (Route) -> Unit) {
                     refreshing = false
                 }
             },
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            // TalkBack reads the title and the bottom controls before the list.
+            modifier = Modifier.weight(1f).fillMaxWidth().semantics {
+                isTraversalGroup = true
+                traversalIndex = 1f
+            },
         ) {
             // Scrollable even when empty, so that it can still be pulled.
-            LazyColumn(Modifier.fillMaxSize()) {
+            // A few results sit just above the search field instead of at the far end of the screen.
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                state = listState,
+                verticalArrangement = if (query.isNotEmpty()) Arrangement.Bottom else Arrangement.Top,
+            ) {
                 if (waiting.isNotEmpty()) {
                     item(key = "waiting") { SectionTitle(stringResource(R.string.waiting_for_you)) }
                     items(waiting, key = { "approval:${it.key}" }) { approval ->
@@ -197,6 +198,21 @@ fun ChatListScreen(session: Session, folderId: String?, open: (Route) -> Unit) {
             }
             if (!loaded) CircularProgressIndicator(Modifier.align(Alignment.Center))
         }
+        ChatListBottomBar(
+            query = query,
+            onQueryChange = { query = it },
+            placeholder = folder?.let { stringResource(R.string.search_folder, it.name) }
+                ?: stringResource(R.string.search_chats),
+            atTopLevel = folderId == null,
+            showArchived = showArchived,
+            onShowArchived = { showArchived = it },
+            onMarkAllRead = {
+                val ids = chats.filter { folderId == null || it.folderId in subtree }.map { it.threadId }
+                session.launch { store.setRead(ids, true) }
+            },
+            onNewChat = { open(Route.NewChat(folderId)) },
+            onSettings = { open(Route.Settings) },
+        )
     }
 
     deleting?.let { chat ->

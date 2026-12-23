@@ -12,7 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import sk.awantech.stem.ui.theme.LocalStemColors
 
-/** The pill behind the round controls of a title row. */
+/** The pill behind the round controls of a title or bottom row. */
 @Composable
 fun FloatingBar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Surface(
