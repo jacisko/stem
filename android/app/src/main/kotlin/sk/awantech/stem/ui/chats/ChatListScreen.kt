@@ -44,6 +44,7 @@ import sk.awantech.stem.core.wire.ChatSummary
 import sk.awantech.stem.ui.Route
 import sk.awantech.stem.ui.chat.ApprovalCard
 import sk.awantech.stem.ui.components.EmptyState
+import sk.awantech.stem.ui.components.KeepAtTop
 
 /**
  * The chat list at one level of the folder tree (null is the top level):
@@ -92,6 +93,7 @@ fun ChatListScreen(session: Session, folderId: String?, open: (Route) -> Unit) {
     val waiting = if (showsSections) approvals else emptyList()
     val unsent = if (showsSections) notSentYet(sends) else emptyList()
     val listState = rememberLazyListState()
+    KeepAtTop(listState)
     // A new search starts from the top. The first run is skipped, so coming back
     // to the screen keeps the position the list had.
     var queryShown by remember { mutableStateOf(false) }
