@@ -6,7 +6,7 @@ import okhttp3.OkHttpClient
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 
-/** The three kinds of traffic, sharing one connection pool. */
+/** The kinds of traffic, sharing one connection pool. */
 object HttpClients {
     // A silent retry could deliver a turn twice; the caller finds out what happened instead.
     private val base = OkHttpClient.Builder()
@@ -27,6 +27,13 @@ object HttpClients {
     fun rpc(): OkHttpClient = bounded(Duration.ofSeconds(600))
 
     fun pair(): OkHttpClient = bounded(Duration.ofSeconds(30))
+
+    /** A large file on a slow link has no overall limit: it fails only when it stops moving. */
+    fun upload(): OkHttpClient = base.newBuilder()
+        .connectTimeout(Duration.ofSeconds(15))
+        .readTimeout(Duration.ofSeconds(60))
+        .writeTimeout(Duration.ofSeconds(60))
+        .build()
 
     /** The event stream has no overall limit: it fails only when nothing arrives for [silenceMs]. */
     fun events(silenceMs: Long = 60_000): OkHttpClient = base.newBuilder()

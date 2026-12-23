@@ -4,6 +4,7 @@ import sk.awantech.stem.core.chat.Draft
 import sk.awantech.stem.core.send.SendRecord
 import sk.awantech.stem.core.wire.ChatListResult
 import sk.awantech.stem.core.wire.Credentials
+import java.io.File
 
 // What this module needs from the device it runs on. The app implements these.
 
@@ -17,6 +18,10 @@ interface CredentialStore {
 /** Unsent messages, one per key. */
 interface DraftStore {
     fun load(key: String): Draft?
+
+    /** Every stored draft, under whatever key. */
+    fun all(): List<Draft>
+
     fun save(key: String, draft: Draft)
 
     /** Removes the draft only if the stored one still has [draftId], so a newer one survives. */
@@ -30,6 +35,18 @@ interface SendRecordStore {
     fun all(): List<SendRecord>
     fun save(r: SendRecord)
     fun delete(turnId: String)
+    fun clearAll()
+}
+
+/** The copies the app keeps of attached files, each named by an id. */
+interface AttachmentFiles {
+    /** The copy, or null if it is no longer there. */
+    fun file(id: String): File?
+
+    /** Every copy's id and the time it was last written. */
+    fun ids(): Map<String, Long>
+
+    fun delete(id: String)
     fun clearAll()
 }
 

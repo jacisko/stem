@@ -7,6 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import sk.awantech.stem.R
+import sk.awantech.stem.attach.RefuseReason
 import sk.awantech.stem.core.chat.ActivityLabel
 import sk.awantech.stem.core.chat.Approval
 import sk.awantech.stem.core.send.SendRecord.AskReason
@@ -87,5 +88,24 @@ class ChatScreenLogicTest {
         assertEquals(R.string.approval_instructions_add to null, approvalTitle(instructions("append")))
         assertEquals(R.string.approval_skill_update to "n", approvalTitle(skill(true)))
         assertEquals(R.string.approval_skill_save to "n", approvalTitle(skill(false)))
+    }
+
+    @Test fun meteredAsksOnlyAboveTwentyMegabytes() {
+        val limit = 20L * 1024 * 1024
+        assertFalse(asksMetered(limit, metered = true))
+        assertTrue(asksMetered(limit + 1, metered = true))
+        assertFalse(asksMetered(limit + 1, metered = false))
+    }
+
+    @Test fun sizeRoundsUpToWholeMegabytes() {
+        val mb = 1024L * 1024
+        assertEquals(21, wholeMegabytes(20 * mb + 1))
+        assertEquals(45, wholeMegabytes(45 * mb))
+    }
+
+    @Test fun everyRefusalHasItsWords() {
+        assertEquals(R.string.attach_not_supported, refusalWords(RefuseReason.NotSupported))
+        assertEquals(R.string.attach_too_large, refusalWords(RefuseReason.TooLarge))
+        assertEquals(R.string.attach_unreadable, refusalWords(RefuseReason.Unreadable))
     }
 }

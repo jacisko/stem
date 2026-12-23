@@ -5,6 +5,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -16,8 +17,10 @@ import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.StartTurnInput
 import sk.awantech.stem.core.wire.StartTurnResult
 import sk.awantech.stem.core.wire.StemJson
+import sk.awantech.stem.core.wire.TurnAttachment
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonPrimitive
+import java.io.File
 
 class FakeStemServerTest {
     private val server = FakeStemServer()
@@ -88,6 +91,26 @@ class FakeStemServerTest {
         start("new", threadId = "thread-1")
         server.restart(keepTurns = false)
         assertEquals(listOf("old"), history("thread-1").messages.map { it.runtimeTurnId })
+    }
+
+    @Test fun startRecordsWhetherEachHandleWasKnown() = runBlocking {
+        val file = File.createTempFile("upload", ".txt").apply {
+            deleteOnExit()
+            writeText("words")
+        }
+        val old = client.upload(file, "old.txt", "text/plain").handle
+        server.expireHandles()
+        val fresh = client.upload(file, "new.txt", "text/plain").handle
+        val input = StartTurnInput(
+            "hello",
+            turnId = "t1",
+            attachments = listOf(TurnAttachment("old.txt", path = old), TurnAttachment("new.txt", path = fresh)),
+        )
+        val args = listOf(StemJson.json.encodeToJsonElement(StartTurnInput.serializer(), input))
+        client.run(Channels.BACKEND_START_TURN, args)
+        assertEquals(listOf(old to false, fresh to true), server.handlesStarted("t1"))
+        assertArrayEquals("words".toByteArray(), server.uploadedBytes(fresh))
+        assertEquals(2, server.uploadCount())
     }
 
     @Test fun pairingCodeWorksOnce() = runBlocking {

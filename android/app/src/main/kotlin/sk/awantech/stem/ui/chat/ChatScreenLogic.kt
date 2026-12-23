@@ -2,6 +2,8 @@ package sk.awantech.stem.ui.chat
 
 import androidx.annotation.StringRes
 import sk.awantech.stem.R
+import sk.awantech.stem.attach.RefuseReason
+import sk.awantech.stem.core.attach.AttachmentLimits
 import sk.awantech.stem.core.chat.ActivityLabel
 import sk.awantech.stem.core.chat.Approval
 import sk.awantech.stem.core.send.SendStatus
@@ -56,4 +58,19 @@ internal fun approvalTitle(approval: Approval): Pair<Int, String?> = when (appro
     is Approval.Skill ->
         (if (approval.proposal.isPatch) R.string.approval_skill_update else R.string.approval_skill_save) to
             approval.proposal.name
+}
+
+/** Whether a send of [bytes] still to upload asks first; automatic retries never ask. */
+internal fun asksMetered(bytes: Long, metered: Boolean): Boolean = metered && bytes > AttachmentLimits.METERED_ASK_BYTES
+
+/** Rounded up, so that a size just over the limit never reads as the limit itself. */
+internal fun wholeMegabytes(bytes: Long): Int = ((bytes + MEGABYTE - 1) / MEGABYTE).toInt()
+
+private const val MEGABYTE = 1024L * 1024
+
+@StringRes
+internal fun refusalWords(reason: RefuseReason): Int = when (reason) {
+    RefuseReason.NotSupported -> R.string.attach_not_supported
+    RefuseReason.TooLarge -> R.string.attach_too_large
+    RefuseReason.Unreadable -> R.string.attach_unreadable
 }

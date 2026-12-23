@@ -2,12 +2,15 @@ package sk.awantech.stem.core
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import sk.awantech.stem.core.attach.sweep
 import sk.awantech.stem.core.chat.ApprovalStore
 import sk.awantech.stem.core.chat.ChatController
 import sk.awantech.stem.core.chat.ChatListStore
@@ -15,6 +18,7 @@ import sk.awantech.stem.core.net.Connection
 import sk.awantech.stem.core.net.StemClient
 import sk.awantech.stem.core.net.StemFailure
 import sk.awantech.stem.core.net.StreamEvent
+import sk.awantech.stem.core.send.FileUploader
 import sk.awantech.stem.core.send.SendManager
 import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.Credentials
@@ -34,6 +38,8 @@ class Session(
     clock: Clock,
     log: EventLog,
     scope: CoroutineScope,
+    /** The copies of attached files; without them a send with files is refused. */
+    attachments: AttachmentFiles? = null,
 ) {
     // Every part runs under this job, so that closing the session stops all of them.
     private val job = SupervisorJob(scope.coroutineContext[Job])
@@ -43,10 +49,17 @@ class Session(
     val connection = Connection(creds, own, log = log)
     val chats = ChatListStore(client, connection, cache, creds.deviceId, own)
     val approvals = ApprovalStore(client, connection, own)
+
+    /** Removes unnamed copies, off the session's thread since it reads every draft and record. */
+    private val sweepCopies: () -> Unit = {
+        if (attachments != null) own.launch(Dispatchers.IO) { sweep(attachments, drafts, records, clock.nowMs()) }
+    }
     val sends = SendManager(
         client, connection, records, drafts, clock, log, own,
         // A healthy stream sends no new snapshot by itself; a reconnect does.
         requestFreshSnapshot = { connection.refresh() },
+        uploader = attachments?.let { FileUploader(client, it, connection, log, pause = { ms -> delay(ms) }) },
+        afterSettle = sweepCopies,
     )
 
     private val _channels = MutableStateFlow(emptySet<String>())
@@ -72,6 +85,7 @@ class Session(
         }
         connection.start()
         sends.start()
+        sweepCopies()
     }
 
     /** Runs on the session's scope, so that leaving a screen does not cancel what the user asked for. */

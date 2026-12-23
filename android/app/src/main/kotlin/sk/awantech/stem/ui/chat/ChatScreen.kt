@@ -1,5 +1,12 @@
 package sk.awantech.stem.ui.chat
 
+import android.content.ActivityNotFoundException
+import android.content.res.Resources
+import android.net.ConnectivityManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -25,6 +32,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -38,9 +46,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -48,7 +58,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -56,10 +68,21 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import sk.awantech.stem.R
+import sk.awantech.stem.attach.Imported
+import sk.awantech.stem.attach.Importer
 import sk.awantech.stem.core.DraftStore
 import sk.awantech.stem.core.Session
+import sk.awantech.stem.core.attach.AttachedFile
+import sk.awantech.stem.core.attach.AttachmentLimits
+import sk.awantech.stem.core.attach.bytesToUpload
+import sk.awantech.stem.core.attach.room
 import sk.awantech.stem.core.chat.ActivityLabel
 import sk.awantech.stem.core.net.ConnectionStatus
 import sk.awantech.stem.core.send.SendStatus
@@ -73,6 +96,7 @@ import sk.awantech.stem.ui.labelWords
 import sk.awantech.stem.ui.markdown.rememberReplyUriHandler
 import sk.awantech.stem.ui.problemWords
 import sk.awantech.stem.ui.text
+import java.io.File
 import java.io.IOException
 
 // A new chat keeps its route after the first send, so a known thread means it is no longer empty;
@@ -85,9 +109,40 @@ internal fun showNewChatEmpty(
     working: Boolean,
 ): Boolean = isNewChat && !hasThread && messageCount == 0 && !loading && !working
 
-/** A chat, or a new one, which becomes a chat on its first send. */
+/**
+ * A chat, or a new one, which becomes a chat on its first send. The top-level
+ * new chat adds the files in [shared] to its draft and calls [takeShare] for each.
+ */
 @Composable
-fun ChatScreen(session: Session, route: Route, drafts: DraftStore, open: (Route) -> Unit, onBack: () -> Unit) {
+fun ChatScreen(
+    session: Session,
+    route: Route,
+    drafts: DraftStore,
+    importer: Importer,
+    shared: StateFlow<List<Uri>>,
+    takeShare: (Uri) -> Unit,
+    open: (Route) -> Unit,
+    onBack: () -> Unit,
+) {
+    // Counted up to replace a new chat that has become a chat with a fresh one.
+    var generation by rememberSaveable { mutableIntStateOf(0) }
+    key(generation) {
+        ChatContent(session, route, drafts, importer, shared, takeShare, { generation++ }, open, onBack)
+    }
+}
+
+@Composable
+private fun ChatContent(
+    session: Session,
+    route: Route,
+    drafts: DraftStore,
+    importer: Importer,
+    shared: StateFlow<List<Uri>>,
+    takeShare: (Uri) -> Unit,
+    startOver: () -> Unit,
+    open: (Route) -> Unit,
+    onBack: () -> Unit,
+) {
     val folderId = (route as? Route.NewChat)?.folderId
     // Saved, so that a new chat that has become one opens as that chat again.
     var knownThread by rememberSaveable { mutableStateOf((route as? Route.Chat)?.threadId) }
@@ -133,6 +188,70 @@ fun ChatScreen(session: Session, route: Route, drafts: DraftStore, open: (Route)
     }
 
     val draftKey = threadId?.let { "chat:$it" } ?: NEW_CHAT_DRAFT
+    // One field for the screen, so that the pickers and the composer change the same draft.
+    val field = remember(drafts) { DraftField(draftKey, drafts) }
+    LaunchedEffect(field, draftKey) { field.moveTo(draftKey) }
+    val scope = rememberCoroutineScope()
+    val resources = LocalResources.current
+    val context = LocalContext.current
+    val importAll: (List<Uri>) -> Unit = { uris ->
+        if (uris.isNotEmpty()) {
+            scope.launch { importInto(field, uris.map { uri -> suspend { importer.import(uri) } }, resources) }
+        }
+    }
+    // Only the one route a share opens: another new chat can still be on screen as it leaves.
+    if (route == Route.NewChat(folderId = null)) {
+        val pending by shared.collectAsStateWithLifecycle()
+        val started = knownThread != null
+        LaunchedEffect(started, pending.isNotEmpty()) {
+            if (pending.isEmpty()) return@LaunchedEffect
+            if (started) return@LaunchedEffect startOver()
+            // Not restarted by a further share, which would cut this import short.
+            shared.collect { uris ->
+                if (uris.isEmpty()) return@collect
+                // One by one, so that an import cut short does not start over with what is already added.
+                importInto(field, uris.map { uri -> suspend { importer.import(uri) } }, resources) { takeShare(uris[it]) }
+            }
+        }
+    }
+    val photos = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(AttachmentLimits.MAX_ATTACHMENTS),
+        importAll,
+    )
+    val pdfs = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), importAll)
+    val shot = importer.cameraShot
+    // From opening the camera until its shot is handled, so that a screen built
+    // again, after a turn or with the app back, imports a shot left in between.
+    var shotPending by rememberSaveable { mutableStateOf(false) }
+    // Both the camera's answer and a screen built again may bring the same shot.
+    var shotImport by remember { mutableStateOf<Job?>(null) }
+    fun takeShot(saved: Boolean) {
+        if (shotImport?.isActive == true) return
+        shotImport = scope.launch {
+            takeCameraResult(saved, shot, importer, field, resources)
+            shotPending = false
+        }
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture(), ::takeShot)
+    LaunchedEffect(Unit) {
+        if (shotPending && shot.length() > 0) takeShot(saved = true)
+    }
+    fun openCamera() {
+        shot.parentFile?.mkdirs()
+        shot.delete()
+        try {
+            shotPending = true
+            camera.launch(FileProvider.getUriForFile(context, "${context.packageName}.logs", shot))
+        } catch (_: ActivityNotFoundException) {
+            shotPending = false
+            field.note = resources.getString(R.string.no_camera_app)
+        }
+    }
+    var meteredAsk by remember { mutableStateOf<MeteredAsk?>(null) }
+    fun confirmMetered(bytes: Long, proceed: () -> Unit) {
+        val metered = context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+        if (asksMetered(bytes, metered)) meteredAsk = MeteredAsk(bytes, proceed) else proceed()
+    }
     val activity = showActivity(busy, state.activityLabel, notices)
     val listState = rememberLazyListState()
     var parsedReplies by remember { mutableIntStateOf(0) }
@@ -206,7 +325,7 @@ fun ChatScreen(session: Session, route: Route, drafts: DraftStore, open: (Route)
             approvals.filter { it.threadId == threadId }.forEach {
                 ApprovalCard(it, session.approvals, showOpen = false, open, session::launch)
             }
-            notices.forEach { SendNotice(it, session.sends) }
+            notices.forEach { SendNotice(it, session.sends, ::confirmMetered) }
             QueuedMessages(state.queue, busy)
         }
         var stopFailed by remember { mutableStateOf(false) }
@@ -226,8 +345,7 @@ fun ChatScreen(session: Session, route: Route, drafts: DraftStore, open: (Route)
             )
         }
         Composer(
-            draftKey = draftKey,
-            drafts = drafts,
+            field = field,
             busy = busy,
             onSend = { draft ->
                 controller.send(draftKey, draft)?.let { started = started + it }
@@ -240,9 +358,130 @@ fun ChatScreen(session: Session, route: Route, drafts: DraftStore, open: (Route)
                     true
                 }
             },
+            onAttach = { kind ->
+                when (kind) {
+                    AttachKind.Photos ->
+                        photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    AttachKind.Pdf -> pdfs.launch(arrayOf("application/pdf"))
+                    AttachKind.Camera -> openCamera()
+                }
+            },
+            confirmSend = { draft, proceed ->
+                // A new chat that has just got its thread sends under that chat's key.
+                field.moveTo(draftKey)
+                // Nothing of a draft is uploaded yet.
+                confirmMetered(bytesToUpload(draft.files, emptyMap(), nowMs = 0), proceed)
+            },
             reloadOn = session.sends.sends,
             ownTurns = ownTurns,
+            onPages = { pdf -> scope.launch { pagesInto(field, importer, pdf, resources) } },
+            preview = importer::copyOf,
         )
+    }
+    meteredAsk?.let { ask ->
+        AlertDialog(
+            onDismissRequest = { meteredAsk = null },
+            text = {
+                val size = stringResource(R.string.size_mb, wholeMegabytes(ask.bytes))
+                Text(stringResource(R.string.metered_question, size))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    meteredAsk = null
+                    ask.proceed()
+                }) { Text(stringResource(R.string.send)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { meteredAsk = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+}
+
+/** A send waiting for the user to agree to upload [bytes] on a metered network. */
+private class MeteredAsk(val bytes: Long, val proceed: () -> Unit)
+
+/**
+ * Adds what [imports] copy to [field]'s draft while there is room, and notes what was refused or left out.
+ * [handled] gets the index of each import that is done with, before anything can cancel this.
+ */
+private suspend fun importInto(
+    field: DraftField,
+    imports: List<suspend () -> Imported>,
+    resources: Resources,
+    handled: (Int) -> Unit = {},
+) {
+    field.note = null
+    field.importing++
+    val notes = mutableListOf<String>()
+    var leftOut = 0
+    try {
+        for ((index, copy) in imports.withIndex()) {
+            val room = room(field.draft.files)
+            if (room.attachments == 0 || room.uploadFiles == 0) {
+                leftOut++
+                handled(index)
+                continue
+            }
+            when (val imported = copy()) {
+                is Imported.Added ->
+                    if (!field.add(listOf(imported.file))) notes += resources.getString(R.string.draft_not_saved)
+                is Imported.Refused -> notes += resources.getString(refusalWords(imported.reason))
+            }
+            handled(index)
+        }
+    } finally {
+        field.importing--
+    }
+    if (leftOut > 0) notes += resources.getQuantityString(R.plurals.files_left_out, leftOut, leftOut)
+    field.note = notes.distinct().joinToString("\n").ifEmpty { null }
+}
+
+/**
+ * Adds the camera's shot in [pending] to [field]'s draft, if one was [saved] there, and removes the file.
+ * An import cut short keeps the file, the only copy of the photo, for the next try.
+ */
+internal suspend fun takeCameraResult(
+    saved: Boolean,
+    pending: File,
+    importer: Importer,
+    field: DraftField,
+    resources: Resources,
+) {
+    if (saved && pending.length() > 0) {
+        importInto(field, listOf(suspend { importer.importPhoto(pending, "photo.jpg") }), resources)
+    }
+    pending.delete()
+}
+
+/** Puts [pdf] into page mode with as many pages as there is room for. */
+private suspend fun pagesInto(field: DraftField, importer: Importer, pdf: AttachedFile, resources: Resources) {
+    field.note = null
+    field.importing++
+    field.note = try {
+        val count = importer.pageCount(pdf)
+        // The PDF's own place is taken by its pages.
+        val limit = minOf(count, room(field.draft.files.filterNot { it.id == pdf.id }).uploadFiles)
+        when {
+            count == 0 -> resources.getString(R.string.pdf_no_images)
+            limit == 0 -> resources.getQuantityString(R.plurals.pages_left_out, count, count)
+            else -> {
+                val pages = importer.pages(pdf, limit)
+                val leftOut = count - pages.size
+                when {
+                    !field.setPages(pdf.id, pages) -> resources.getString(R.string.draft_not_saved)
+                    leftOut > 0 -> resources.getQuantityString(R.plurals.pages_left_out, leftOut, leftOut)
+                    else -> null
+                }
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        // PdfRenderer also throws runtime exceptions for files it cannot read.
+        resources.getString(R.string.pdf_no_images)
+    } finally {
+        field.importing--
     }
 }
 

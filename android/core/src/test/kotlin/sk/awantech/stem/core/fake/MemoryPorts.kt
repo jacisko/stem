@@ -1,5 +1,6 @@
 package sk.awantech.stem.core.fake
 
+import sk.awantech.stem.core.AttachmentFiles
 import sk.awantech.stem.core.ChatListCache
 import sk.awantech.stem.core.Clock
 import sk.awantech.stem.core.CredentialStore
@@ -10,6 +11,7 @@ import sk.awantech.stem.core.chat.Draft
 import sk.awantech.stem.core.send.SendRecord
 import sk.awantech.stem.core.wire.ChatListResult
 import sk.awantech.stem.core.wire.Credentials
+import java.io.File
 
 class MemoryCredentialStore : CredentialStore {
     private var stored: Credentials? = null
@@ -29,6 +31,8 @@ class MemoryDraftStore : DraftStore {
     private val drafts = mutableMapOf<String, Draft>()
 
     override fun load(key: String): Draft? = drafts[key]
+
+    override fun all(): List<Draft> = drafts.values.toList()
 
     override fun save(key: String, draft: Draft) {
         drafts[key] = draft
@@ -57,6 +61,27 @@ class MemorySendRecordStore : SendRecordStore {
     }
 
     override fun clearAll() = records.clear()
+}
+
+/** Copies kept as real files in [dir], each named by its id, so that they can be uploaded. */
+class MemoryAttachmentFiles(private val dir: File) : AttachmentFiles {
+    fun put(id: String, bytes: ByteArray, ageMs: Long = 0) {
+        val file = File(dir, id)
+        file.writeBytes(bytes)
+        file.setLastModified(System.currentTimeMillis() - ageMs)
+    }
+
+    override fun file(id: String): File? = File(dir, id).takeIf { it.isFile }
+
+    override fun ids(): Map<String, Long> = dir.listFiles().orEmpty().associate { it.name to it.lastModified() }
+
+    override fun delete(id: String) {
+        File(dir, id).delete()
+    }
+
+    override fun clearAll() {
+        dir.listFiles().orEmpty().forEach { it.delete() }
+    }
 }
 
 class MemoryChatListCache : ChatListCache {

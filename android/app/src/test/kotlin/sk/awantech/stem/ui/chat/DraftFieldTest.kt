@@ -9,6 +9,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import sk.awantech.stem.core.DraftStore
+import sk.awantech.stem.core.attach.AttachedFile
 import sk.awantech.stem.core.chat.Draft
 import sk.awantech.stem.storage.FileDraftStore
 import java.io.IOException
@@ -24,6 +25,10 @@ class DraftFieldTest {
     private fun failingSaves() = object : DraftStore by store {
         override fun save(key: String, draft: Draft) = throw IOException("disk full")
     }
+
+    private fun file(id: String) = AttachedFile(id, "$id.jpg", "image/jpeg", 10)
+
+    private val pdf = AttachedFile("p", "p.pdf", "application/pdf", 100)
 
     @Test fun startsFromTheStoredDraft() {
         store.save("chat:t1", Draft("a", "half typed"))
@@ -136,5 +141,94 @@ class DraftFieldTest {
         field.adoptRestored(setOf("turn-1"))
         assertEquals("", field.draft.text)
         assertEquals("theirs", store.load("chat:new")?.text)
+    }
+
+    @Test fun addSavesFiles() {
+        val field = field()
+        assertTrue(field.add(listOf(file("a"))))
+        assertTrue(field.add(listOf(file("b"))))
+        assertEquals(listOf(file("a"), file("b")), field.draft.files)
+        assertEquals(field.draft, store.load("chat:t1"))
+    }
+
+    @Test fun removeDropsOne() {
+        val field = field()
+        field.add(listOf(file("a"), file("b")))
+        assertTrue(field.remove("a"))
+        assertEquals(listOf(file("b")), field.draft.files)
+        assertEquals(listOf(file("b")), store.load("chat:t1")?.files)
+    }
+
+    @Test fun setPagesAndBack() {
+        val field = field()
+        field.add(listOf(file("a"), pdf))
+        val pages = listOf(file("p1"), file("p2"))
+        assertTrue(field.setPages("p", pages))
+        assertEquals(listOf(file("a"), pdf.copy(pages = pages)), store.load("chat:t1")?.files)
+        assertTrue(field.setPages("p", null))
+        assertEquals(listOf(file("a"), pdf), field.draft.files)
+        assertEquals(listOf(file("a"), pdf), store.load("chat:t1")?.files)
+    }
+
+    @Test fun sendHandsOverFilesOnlyDraft() {
+        val field = field()
+        field.add(listOf(file("a")))
+        val id = field.draft.id
+        var sent: Draft? = null
+        assertTrue(
+            field.send {
+                sent = it
+                store.delete("chat:t1", it.id)
+            },
+        )
+        assertEquals(Draft(id, files = listOf(file("a"))), sent)
+        assertEquals(emptyList<AttachedFile>(), field.draft.files)
+    }
+
+    @Test fun sendRefusesOverLimit() {
+        val field = field()
+        val files = (1..11).map { file("f$it") }
+        field.add(files)
+        field.edit("look")
+        var calls = 0
+        assertFalse(field.send { calls++ })
+        assertEquals(0, calls)
+        assertEquals(files, field.draft.files)
+    }
+
+    @Test fun nothingIsSentFromAnEmptyField() {
+        val field = field()
+        field.edit(" \n")
+        var calls = 0
+        assertFalse(field.send { calls++ })
+        assertEquals(0, calls)
+    }
+
+    @Test fun adoptRestoredMergesFiles() {
+        val field = field("chat:t9")
+        field.add(listOf(file("mine")))
+        store.save("chat:new", Draft("r", "first", restoredFromTurnId = "turn-1", files = listOf(file("sent"))))
+        field.adoptRestored(setOf("turn-1"))
+        assertEquals("first", field.draft.text)
+        assertEquals(listOf(file("sent"), file("mine")), field.draft.files)
+        assertEquals(field.draft, store.load("chat:t9"))
+        assertNull(store.load("chat:new"))
+    }
+
+    @Test fun blankTextIsNotJoinedToReturnedText() {
+        val field = field("chat:t9")
+        field.edit("  ")
+        store.save("chat:new", Draft("r", "first", restoredFromTurnId = "turn-1"))
+        field.adoptRestored(setOf("turn-1"))
+        assertEquals("first", field.draft.text)
+    }
+
+    @Test fun moveToCarriesFiles() {
+        val field = field("chat:new")
+        field.add(listOf(file("a")))
+        field.moveTo("chat:t9")
+        assertNull(store.load("chat:new"))
+        assertEquals(listOf(file("a")), store.load("chat:t9")?.files)
+        assertEquals(listOf(file("a")), field.draft.files)
     }
 }

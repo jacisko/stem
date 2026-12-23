@@ -94,6 +94,17 @@ class StorageTest {
     }
 
     @Test
+    fun copiesSurviveStoreRecreation() {
+        val dir = File(context.filesDir, "attachments")
+        val first = FileAttachmentStore(dir)
+        val id = first.newId()
+        AtomicFiles.write(first.target(id, "jpg"), "photo".byteInputStream(), limit = 100)
+        val second = FileAttachmentStore(dir)
+        assertEquals("photo", second.file(id)?.readText())
+        assertEquals(setOf(id), second.ids().keys)
+    }
+
+    @Test
     fun atomicWriteLeavesNoTmp() {
         // A folder of its own: clean() leaves root/files behind, because clearing the credentials creates it.
         val dir = File(root, "atomic").apply { mkdirs() }

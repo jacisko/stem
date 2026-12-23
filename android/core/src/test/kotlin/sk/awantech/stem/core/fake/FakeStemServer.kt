@@ -29,6 +29,7 @@ import sk.awantech.stem.core.wire.StartTurnInput
 import sk.awantech.stem.core.wire.StartTurnResult
 import sk.awantech.stem.core.wire.StemJson
 import sk.awantech.stem.core.wire.str
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 
@@ -48,7 +49,7 @@ sealed interface StartMode {
     data object Hang : StartMode
 }
 
-/** A Stem server on localhost: `/rpc`, `/events` and `/pair`, with the failures a phone meets. */
+/** A Stem server on localhost: `/rpc`, `/events`, `/upload` and `/pair`, with the failures a phone meets. */
 class FakeStemServer : AutoCloseable {
     val token = "fake-token"
 
@@ -80,6 +81,14 @@ class FakeStemServer : AutoCloseable {
 
     /** Turns added since the last restart: the ones a restart can lose. */
     private val unsaved = mutableSetOf<String>()
+    /** Every body stored, by handle; [knownHandles] are the ones that have not expired. */
+    private val uploads = mutableMapOf<String, ByteArray>()
+    private val knownHandles = mutableSetOf<String>()
+    private val startedHandles = mutableMapOf<String, List<Pair<String, Boolean>>>()
+    private var uploadRequests = 0
+    private var uploadFailures = 0
+    private var refuseUpload = false
+
     private var threadCount = 0
     private var entryCount = 0
     private var hang = CountDownLatch(1)
@@ -108,6 +117,21 @@ class FakeStemServer : AutoCloseable {
     }
 
     fun turnsStarted(turnId: String): Int = synchronized(lock) { startCounts[turnId] ?: 0 }
+
+    /** Upload requests received, the failed and refused ones included. */
+    fun uploadCount(): Int = synchronized(lock) { uploadRequests }
+
+    fun failNextUploads(n: Int) = synchronized(lock) { uploadFailures = n }
+
+    fun refuseNextUpload() = synchronized(lock) { refuseUpload = true }
+
+    fun expireHandles() = synchronized(lock) { knownHandles.clear() }
+
+    /** The handles the turn started with, each with whether it was still known then. */
+    fun handlesStarted(turnId: String): List<Pair<String, Boolean>> =
+        synchronized(lock) { startedHandles[turnId].orEmpty() }
+
+    fun uploadedBytes(handle: String): ByteArray? = synchronized(lock) { uploads[handle] }
 
     fun releaseHang() = synchronized(lock) {
         hang.countDown()
@@ -180,6 +204,7 @@ class FakeStemServer : AutoCloseable {
         return when (path) {
             "/events" -> events(request.headers["Last-Event-ID"])
             "/rpc" -> rpc(request)
+            "/upload" -> upload(request)
             "/channels" -> result(encode(ListSerializer(String.serializer()), channels))
             else -> refusal(404, "not found")
         }
@@ -196,6 +221,29 @@ class FakeStemServer : AutoCloseable {
             buildJsonObject {
                 put("deviceId", creds.deviceId)
                 put("token", token)
+            },
+        )
+    }
+
+    private fun upload(request: RecordedRequest): MockResponse = synchronized(lock) {
+        uploadRequests++
+        if (refuseUpload) {
+            refuseUpload = false
+            return refusal(413, "that file is too large to upload")
+        }
+        if (uploadFailures > 0) {
+            uploadFailures--
+            return refusal(500, "boom")
+        }
+        val bytes = request.body!!.toByteArray()
+        val handle = "stem-upload:${UUID.randomUUID()}"
+        uploads[handle] = bytes
+        knownHandles.add(handle)
+        result(
+            buildJsonObject {
+                put("handle", handle)
+                put("name", request.url.queryParameter("name") ?: "upload")
+                put("size", bytes.size)
             },
         )
     }
@@ -240,6 +288,7 @@ class FakeStemServer : AutoCloseable {
             ChatMessage("user-$entry", "user", input.input, turnId = "entry-$entry", runtimeTurnId = turnId),
         )
         unsaved.add(turnId)
+        startedHandles[turnId] = input.attachments.orEmpty().mapNotNull { it.path }.map { it to (it in knownHandles) }
         startCounts[turnId] = (startCounts[turnId] ?: 0) + 1
         liveTurns = liveTurns + (threadId to turnId)
         StartTurnResult(threadId, turnId).also { startResults[turnId] = it }

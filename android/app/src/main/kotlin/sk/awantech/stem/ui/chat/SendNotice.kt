@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -30,9 +31,12 @@ import sk.awantech.stem.ui.problemWords
 import sk.awantech.stem.ui.text
 import java.io.IOException
 
-/** Where one send stands, and what the user can do about it. */
+/**
+ * Where one send stands, and what the user can do about it. Send again goes
+ * through [confirmMetered] with the bytes it would upload.
+ */
 @Composable
-fun SendNotice(status: SendStatus, sends: SendManager) {
+fun SendNotice(status: SendStatus, sends: SendManager, confirmMetered: (Long, () -> Unit) -> Unit) {
     var failed by remember(status.turnId) { mutableStateOf(false) }
 
     fun act(action: () -> Unit) {
@@ -50,7 +54,8 @@ fun SendNotice(status: SendStatus, sends: SendManager) {
         is SendStatus.AskUser -> stringResource(
             when (status.reason) {
                 AskReason.Interrupted -> R.string.send_interrupted
-                AskReason.TooOld, AskReason.Stopped -> R.string.send_maybe_not_sent
+                AskReason.TooOld, AskReason.Stopped, AskReason.NotFound -> R.string.send_maybe_not_sent
+                AskReason.UploadFailed -> R.string.send_upload_failed
             },
         )
         is SendStatus.Refused -> problemWords(status.problem).text()
@@ -71,7 +76,20 @@ fun SendNotice(status: SendStatus, sends: SendManager) {
             Column(Modifier.weight(1f)) {
                 // A send that waits or failed has no bubble in the chat, so its text shows here.
                 if (status is SendStatus.AskUser || status is SendStatus.Refused) {
-                    Text(status.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (status.text.isNotEmpty()) Text(status.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                if (status is SendStatus.AskUser) {
+                    status.files.forEach {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(painterResource(R.drawable.ic_paperclip), null, Modifier.size(16.dp))
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
                 Text(message, style = MaterialTheme.typography.bodySmall)
                 if (failed) {
@@ -79,7 +97,9 @@ fun SendNotice(status: SendStatus, sends: SendManager) {
                 }
                 when (status) {
                     is SendStatus.AskUser -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { act { sends.sendAgain(status.turnId) } }) {
+                        TextButton(onClick = {
+                            confirmMetered(sends.pendingBytes(status.turnId)) { act { sends.sendAgain(status.turnId) } }
+                        }) {
                             Text(stringResource(R.string.send_again))
                         }
                         TextButton(onClick = { act { sends.edit(status.turnId) } }) { Text(stringResource(R.string.edit)) }

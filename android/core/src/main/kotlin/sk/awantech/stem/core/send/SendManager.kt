@@ -18,6 +18,9 @@ import sk.awantech.stem.core.Clock
 import sk.awantech.stem.core.DraftStore
 import sk.awantech.stem.core.EventLog
 import sk.awantech.stem.core.SendRecordStore
+import sk.awantech.stem.core.attach.bytesToUpload
+import sk.awantech.stem.core.attach.names
+import sk.awantech.stem.core.attach.uploadFiles
 import sk.awantech.stem.core.chat.Draft
 import sk.awantech.stem.core.net.Connection
 import sk.awantech.stem.core.net.ConnectionStatus
@@ -47,11 +50,15 @@ sealed interface SendStatus {
      */
     val replaces: String?
 
+    /** The names of the files sent with the message, in the order they are sent. */
+    val files: List<String>
+
     data class Sending(
         override val turnId: String,
         override val text: String,
         override val threadId: String?,
         override val replaces: String? = null,
+        override val files: List<String> = emptyList(),
     ) : SendStatus
 
     /** The answer was lost; waiting for the server to say whether it has the turn. */
@@ -60,6 +67,7 @@ sealed interface SendStatus {
         override val text: String,
         override val threadId: String?,
         override val replaces: String? = null,
+        override val files: List<String> = emptyList(),
     ) : SendStatus
 
     data class AskUser(
@@ -68,6 +76,7 @@ sealed interface SendStatus {
         override val threadId: String?,
         val reason: AskReason,
         override val replaces: String? = null,
+        override val files: List<String> = emptyList(),
     ) : SendStatus
 
     data class Accepted(
@@ -76,6 +85,7 @@ sealed interface SendStatus {
         override val threadId: String?,
         val result: StartTurnResult,
         override val replaces: String? = null,
+        override val files: List<String> = emptyList(),
     ) : SendStatus
 
     data class Refused(
@@ -84,6 +94,7 @@ sealed interface SendStatus {
         override val threadId: String?,
         val problem: Problem,
         override val replaces: String? = null,
+        override val files: List<String> = emptyList(),
     ) : SendStatus
 }
 
@@ -111,6 +122,10 @@ class SendManager(
     private val newTurnId: () -> String = { UUID.randomUUID().toString().lowercase() },
     /** Asks for a reconnect: a healthy stream sends no new snapshot by itself. */
     private val requestFreshSnapshot: () -> Unit = {},
+    /** Gets the files of a send onto the server; without it a send with files is refused. */
+    private val uploader: FileUploader? = null,
+    /** Runs after a send has settled and its record is deleted. */
+    private val afterSettle: () -> Unit = {},
 ) {
     private val _sends = MutableStateFlow(emptyList<SendStatus>())
     val sends: StateFlow<List<SendStatus>> = _sends.asStateFlow()
@@ -138,8 +153,11 @@ class SendManager(
         for (r in records.all()) {
             if (jobs[r.turnId] != null) continue
             when (r.state) {
-                State.Sending -> {
-                    publish(SendStatus.Checking(r.turnId, r.input.input, r.input.threadId))
+                State.Sending -> if (r.entries.isNotEmpty() && r.postedAtMs == null) {
+                    // The start request never went out, so the server has nothing to look for.
+                    ask(r, AskReason.UploadFailed, r.input.threadId)
+                } else {
+                    publish(SendStatus.Checking(r.turnId, r.input.input, r.input.threadId, files = r.entries.names()))
                     // Any snapshot of this run is newer than the last request.
                     work(r.turnId) { Delivery(r).check(above = 0) }
                 }
@@ -163,6 +181,7 @@ class SendManager(
             firstAttemptMs = clock.nowMs(),
             knownThreadIds = knownThreadIds.takeIf { newChat },
             serverUrl = client.creds.serverUrl,
+            entries = draft.files,
         )
         // Record first: if the app ends between the two writes, the record names the draft to delete.
         records.save(record)
@@ -175,15 +194,21 @@ class SendManager(
     /** Ends the checks and resends and interrupts the turn, should the server have it. */
     fun stop(turnId: String) {
         jobs.remove(turnId)?.cancel()
-        scope.launch {
-            try {
-                client.run(Channels.BACKEND_INTERRUPT_TURN, listOf(JsonPrimitive(turnId)))
-            } catch (_: StemFailure) {
-                // The turn may never have started; there is nothing more to stop.
+        val record = record(turnId)
+        // A send with files that is still uploading has not asked the server for a turn.
+        val posted = record == null || record.entries.isEmpty() || record.postedAtMs != null
+        if (posted) {
+            scope.launch {
+                try {
+                    client.run(Channels.BACKEND_INTERRUPT_TURN, listOf(JsonPrimitive(turnId)))
+                } catch (_: StemFailure) {
+                    // The turn may never have started; there is nothing more to stop.
+                }
             }
         }
-        val record = record(turnId) ?: return
-        if (record.state == State.Sending) ask(record, AskReason.Stopped, statusThread(turnId) ?: record.input.threadId)
+        if (record?.state == State.Sending) {
+            ask(record, AskReason.Stopped, statusThread(turnId) ?: record.input.threadId)
+        }
     }
 
     /** The user's choice to send a send that waits for them. */
@@ -193,18 +218,24 @@ class SendManager(
         work(turnId) { Delivery(record).again() }
     }
 
+    /** The bytes Send again would upload now for [turnId]: files without a fresh upload. */
+    fun pendingBytes(turnId: String): Long =
+        record(turnId)?.let { bytesToUpload(it.entries, it.uploads, clock.nowMs()) } ?: 0
+
     /** Puts the text back into the field. */
     fun edit(turnId: String) {
         jobs.remove(turnId)?.cancel()
         val record = record(turnId) ?: return
         drafts.restore(record)
         records.delete(turnId)
+        afterSettle()
         unpublish(turnId)
     }
 
     fun discard(turnId: String) {
         jobs.remove(turnId)?.cancel()
         records.delete(turnId)
+        afterSettle()
         unpublish(turnId)
     }
 
@@ -216,6 +247,9 @@ class SendManager(
         /** The snapshot count when the last request went out. */
         private var postedAt = -1L
 
+        /** How many checks of a send with files have not found it. */
+        private var notFound = 0
+
         /** How old the send was when this coroutine took it on, and the monotonic time then. */
         private var anchorAgeMs = 0L
         private var anchorElapsedMs = 0L
@@ -225,6 +259,10 @@ class SendManager(
         }
 
         private val text get() = record.input.input
+
+        private val files get() = record.entries.names()
+
+        private val withFiles get() = record.entries.isNotEmpty()
 
         /** Never counts the send younger than the latest wall time already read for it. */
         private fun anchor() {
@@ -253,26 +291,86 @@ class SendManager(
         }
 
         suspend fun deliver() {
+            if (withFiles && !prepare()) return
             val unknown = post() ?: return
             if (connection.snapshots.value <= unknown.above) requestFreshSnapshot()
             check(unknown.above)
         }
 
         /**
+         * Uploads the files, then marks the post, so that the window starts there
+         * and not before the uploads. False when the send has settled or waits
+         * for the user instead.
+         */
+        private suspend fun prepare(): Boolean {
+            val uploader = uploader ?: run {
+                refuse(Problem.Server("Attachments are not available"))
+                return false
+            }
+            publish(SendStatus.Sending(record.turnId, text, record.input.threadId, files = files))
+            val prepared = uploader.prepare(record, clock::nowMs) {
+                record = it
+                records.save(it)
+            }
+            when (prepared) {
+                is Prepared.Ready -> {
+                    val now = clock.nowMs()
+                    record = prepared.record.copy(postedAtMs = now, firstAttemptMs = now)
+                    records.save(record)
+                    anchor()
+                    return true
+                }
+                is Prepared.Missing -> {
+                    // Only the attachments still on the phone go back to the field.
+                    val kept = record.entries.filter { entry -> entry.uploadFiles().none { it.id in prepared.ids } }
+                    record = record.copy(entries = kept)
+                    refuse(Problem.Server("A file is no longer on this phone"))
+                }
+                is Prepared.Refused -> refuse(prepared.problem)
+                Prepared.Failed -> ask(record, AskReason.UploadFailed, record.input.threadId)
+            }
+            return false
+        }
+
+        /**
          * Waits for a snapshot newer than [above], so that the running turns are
-         * up to date, then finds the turn or sends it again.
+         * up to date, then finds the turn or sends it again. A send with files is
+         * never sent again here: not found on two snapshots, it waits for the user.
          */
         suspend fun check(above: Long) {
+            var after = above
             while (true) {
-                publish(SendStatus.Checking(record.turnId, text, record.input.threadId))
-                var count = awaitLive(above)
+                publish(SendStatus.Checking(record.turnId, text, record.input.threadId, files = files))
+                var count = awaitLive(after)
                 if (count == postedAt) {
                     // No reconnect since the last try: the stream keeps the running turns current.
                     pause(RESEND_SPACING_MS)
-                    count = awaitLive(above)
+                    count = awaitLive(after)
                 }
                 val found = find(count)
+                if (found == null) {
+                    // The read said neither yes nor no: read again on a fresh snapshot until the window ends.
+                    requestFreshSnapshot()
+                    pause(RESEND_SPACING_MS)
+                    after = count
+                    if (tooOld()) {
+                        ask(record, AskReason.TooOld, record.input.threadId)
+                        return
+                    }
+                    continue
+                }
                 if (found != Lookup.NotFound) return settle(found)
+                if (withFiles) {
+                    if (++notFound >= 2) {
+                        ask(record, AskReason.NotFound, record.input.threadId)
+                        return
+                    }
+                    // A healthy stream sends no new snapshot by itself.
+                    pause(RESEND_SPACING_MS)
+                    requestFreshSnapshot()
+                    after = count
+                    continue
+                }
                 // Past the window the server may have forgotten the id and would run it again.
                 if (tooOld()) {
                     ask(record, AskReason.TooOld, record.input.threadId)
@@ -285,7 +383,20 @@ class SendManager(
 
         /** The user asked to send again: look once more, then send. */
         suspend fun again() {
-            publish(SendStatus.Checking(record.turnId, text, record.input.threadId))
+            if (withFiles && (record.reason == AskReason.UploadFailed || record.postedAtMs == null)) {
+                // Its files did not get through, or it was never posted: there is nothing to look for.
+                record = record.copy(
+                    firstAttemptMs = clock.nowMs(),
+                    state = State.Sending,
+                    reason = null,
+                    lastSeenMs = null,
+                )
+                records.save(record)
+                anchor()
+                deliver()
+                return
+            }
+            publish(SendStatus.Checking(record.turnId, text, record.input.threadId, files = files))
             val count = awaitLive(0)
             val found = try {
                 lookup.find(record.turnId, record.input.threadId, record.knownThreadIds, connection.liveTurns.value, true)
@@ -309,12 +420,13 @@ class SendManager(
                         state = State.Sending,
                         reason = null,
                         lastSeenMs = null,
+                        postedAtMs = null,
                     )
                     records.save(fresh)
                     records.delete(record.turnId)
                     firstIds[id] = firstIds.remove(record.turnId) ?: record.turnId
                     // In place, so that no list shows the send gone between its two ids.
-                    replace(record.turnId, SendStatus.Sending(id, text, found.threadId))
+                    replace(record.turnId, SendStatus.Sending(id, text, found.threadId, files = files))
                     note("send.start", fresh)
                     work(id) { Delivery(fresh).deliver() }
                 }
@@ -336,7 +448,7 @@ class SendManager(
 
         /** Sends the request; null once the send is settled, else how to wait for the check. */
         private suspend fun post(): Outcome.Unknown? {
-            publish(SendStatus.Sending(record.turnId, text, record.input.threadId))
+            publish(SendStatus.Sending(record.turnId, text, record.input.threadId, files = files))
             postedAt = connection.snapshots.value
             when (val outcome = attempt()) {
                 is Outcome.Answered -> accept(outcome.result)
@@ -390,8 +502,11 @@ class SendManager(
             Outcome.Unknown(above = connection.snapshots.value)
         }
 
-        /** History is read only on a snapshot this send has not read it on. A failed read finds nothing. */
-        private suspend fun find(count: Long): Lookup {
+        /**
+         * History is read only on a snapshot this send has not read it on. A failed
+         * read finds nothing for a text-only send, and null for one with files.
+         */
+        private suspend fun find(count: Long): Lookup? {
             val readHistory = count != historyReadAt
             val found = try {
                 lookup.find(
@@ -403,7 +518,7 @@ class SendManager(
                 )
             } catch (_: StemFailure) {
                 note("send.lookup", record, extra = mapOf("result" to "failed"))
-                return Lookup.NotFound
+                return if (withFiles) null else Lookup.NotFound
             }
             if (readHistory) historyReadAt = count
             noteLookup(found)
@@ -432,7 +547,8 @@ class SendManager(
         private fun accept(result: StartTurnResult) {
             val thread = result.threadId ?: record.input.threadId
             records.delete(record.turnId)
-            publish(SendStatus.Accepted(record.turnId, text, thread, result))
+            afterSettle()
+            publish(SendStatus.Accepted(record.turnId, text, thread, result, files = files))
             note("send.accepted", record, thread)
             val folder = record.folderId
             if (folder != null && thread != null) {
@@ -451,7 +567,8 @@ class SendManager(
             // Draft first: if the app ends between the two writes, the marked draft wins.
             drafts.restore(record)
             records.delete(record.turnId)
-            publish(SendStatus.Refused(record.turnId, text, record.input.threadId, problem))
+            afterSettle()
+            publish(SendStatus.Refused(record.turnId, text, record.input.threadId, problem, files = files))
             note("send.refused", record)
         }
     }
@@ -481,7 +598,13 @@ class SendManager(
     }
 
     private fun asking(r: SendRecord, threadId: String?) =
-        SendStatus.AskUser(r.turnId, r.input.input, threadId, r.reason ?: AskReason.Interrupted)
+        SendStatus.AskUser(
+            r.turnId,
+            r.input.input,
+            threadId,
+            r.reason ?: AskReason.Interrupted,
+            files = r.entries.names(),
+        )
 
     private fun record(turnId: String): SendRecord? = records.all().firstOrNull { it.turnId == turnId }
 

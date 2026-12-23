@@ -28,29 +28,34 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
 import sk.awantech.stem.R
-import sk.awantech.stem.core.DraftStore
+import sk.awantech.stem.core.attach.AttachedFile
+import sk.awantech.stem.core.attach.fits
 import sk.awantech.stem.core.chat.Draft
 import sk.awantech.stem.ui.components.RoundIconButton
+import java.io.File
 
 /**
- * The text field with Send, or Stop while a reply runs. The draft under
- * [draftKey] is saved on every change. [reloadOn] emits when a send may have
- * given text back; [ownTurns] is as in [DraftField.adoptRestored].
+ * The text field with "+" and Send, or Stop while a reply runs, over the
+ * attachments of [field]. Send goes through [confirmSend], which calls its
+ * second argument once the send may go ahead. [onPages] is asked to turn a PDF
+ * into page images. [reloadOn] emits when a send may have given text back;
+ * [ownTurns] is as in [DraftField.adoptRestored].
  */
 @Composable
-fun Composer(
-    draftKey: String,
-    drafts: DraftStore,
+internal fun Composer(
+    field: DraftField,
     busy: Boolean,
     onSend: (Draft) -> Unit,
     onStop: () -> Unit,
+    onAttach: (AttachKind) -> Unit,
+    confirmSend: (Draft, () -> Unit) -> Unit,
     modifier: Modifier = Modifier,
     reloadOn: Flow<Any> = emptyFlow(),
     ownTurns: Set<String> = emptySet(),
+    onPages: (AttachedFile) -> Unit = {},
+    preview: (AttachedFile) -> File? = { null },
 ) {
-    val field = remember(drafts) { DraftField(draftKey, drafts) }
     var failure by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(field, draftKey) { field.moveTo(draftKey) }
     LaunchedEffect(field, reloadOn) {
         // Before the next key press, which would save the field over the returned text.
         withContext(Dispatchers.Main.immediate) { reloadOn.collect { field.adoptRestored(ownTurns) } }
@@ -60,7 +65,10 @@ fun Composer(
         mutableStateOf(TextFieldValue(field.draft.text, TextRange(field.draft.text.length)))
     }
 
-    Column(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+    Column(
+        modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         failure?.let {
             Text(
                 stringResource(it),
@@ -68,7 +76,14 @@ fun Composer(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
+        AttachmentChips(
+            field,
+            onPages = onPages,
+            onPdf = { failure = if (field.setPages(it.id, null)) null else R.string.draft_not_saved },
+            preview = preview,
+        )
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AttachMenu(enabled = !busy, onAttach = onAttach)
             OutlinedTextField(
                 value = value.copy(text = field.draft.text),
                 onValueChange = {
@@ -79,7 +94,7 @@ fun Composer(
                 placeholder = {
                     Text(
                         stringResource(
-                            if (draftKey == NEW_CHAT_DRAFT) R.string.new_chat_placeholder else R.string.message_placeholder,
+                            if (field.isNewChat) R.string.new_chat_placeholder else R.string.message_placeholder,
                         ),
                     )
                 },
@@ -110,11 +125,11 @@ fun Composer(
                     R.drawable.ic_arrow_up,
                     stringResource(R.string.send),
                     onClick = {
-                        field.moveTo(draftKey)
-                        failure = if (field.send(onSend)) null else R.string.send_not_saved
+                        confirmSend(field.draft) { failure = if (field.send(onSend)) null else R.string.send_not_saved }
                     },
                     filled = MaterialTheme.colorScheme.primary,
-                    enabled = field.draft.text.isNotBlank(),
+                    // A draft over the limits is told about by the chips.
+                    enabled = !field.draft.isEmpty && fits(field.draft.files) && field.importing == 0,
                 )
             }
         }

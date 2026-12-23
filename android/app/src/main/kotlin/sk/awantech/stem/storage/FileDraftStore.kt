@@ -8,15 +8,14 @@ import java.io.File
 
 /** One file per draft key in [dir]. */
 class FileDraftStore(private val dir: File, private val log: EventLog? = null) : DraftStore {
-    override fun load(key: String): Draft? = AtomicFiles.read(
-        file(key),
-        { StemJson.json.decodeFromString(Draft.serializer(), it.decodeToString()) },
-        log,
-    )
+    override fun load(key: String): Draft? = read(file(key))
+
+    override fun all(): List<Draft> =
+        dir.listFiles().orEmpty().filter { it.name.endsWith(".json") }.mapNotNull(::read)
 
     /** A draft with nothing in it leaves no file. */
     override fun save(key: String, draft: Draft) {
-        if (draft.text.isBlank()) {
+        if (draft.isEmpty) {
             AtomicFiles.delete(file(key))
             return
         }
@@ -32,6 +31,12 @@ class FileDraftStore(private val dir: File, private val log: EventLog? = null) :
     override fun clearAll() {
         dir.deleteRecursively()
     }
+
+    private fun read(file: File): Draft? = AtomicFiles.read(
+        file,
+        { StemJson.json.decodeFromString(Draft.serializer(), it.decodeToString()) },
+        log,
+    )
 
     private fun file(key: String) = File(dir, key.replace(':', '_') + ".json")
 }

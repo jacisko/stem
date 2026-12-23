@@ -41,7 +41,7 @@ Milestone 1 is built and passed its checks on a Pixel 9 Pro XL on 2026-12-22, ag
 | `Stores/AppModel.swift` | 1 |
 | `Stores/ApprovalStore.swift` | 1; other kinds in 3 |
 | `Stores/ChatListStore.swift` | 1 |
-| `Stores/DraftStore.swift` | 1; attachments in 3 |
+| `Stores/DraftStore.swift` | 1; attachments done in 3 |
 | `Stores/InterStemStore.swift` | 5 |
 | `Stores/MailStore.swift` | 5 |
 | `Stores/PhoneDictation.swift` | not ported: the keyboard's voice typing is used |
@@ -53,10 +53,10 @@ Milestone 1 is built and passed its checks on a Pixel 9 Pro XL on 2026-12-22, ag
 | `Transport/DemoServer.swift` | not ported (demo mode) |
 | `Transport/JSONValue.swift` | 1 |
 | `Transport/SSEParser.swift` | 1 |
-| `Transport/StemClient.swift` | 1; upload in 3 |
+| `Transport/StemClient.swift` | 1; upload done in 3 |
 | `Views/ApprovalCard.swift` | 1; other kinds in 3 |
 | `Views/ChatListView.swift` | 1; folder management in 3 |
-| `Views/Composer.swift` | 1; attachments, model and commands in 3 |
+| `Views/Composer.swift` | 1; attachments done in 3 (pasting an image is left out); model and commands in 3 |
 | `Views/DictationViews.swift` | not ported: the keyboard's voice typing is used |
 | `Views/MailViews.swift` | 5 |
 | `Views/PairView.swift` | 1 |

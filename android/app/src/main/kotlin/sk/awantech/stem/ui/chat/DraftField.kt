@@ -1,9 +1,13 @@
 package sk.awantech.stem.ui.chat
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import sk.awantech.stem.core.DraftStore
+import sk.awantech.stem.core.attach.AttachedFile
+import sk.awantech.stem.core.attach.fits
+import sk.awantech.stem.core.attach.mergeInFront
 import sk.awantech.stem.core.chat.Draft
 import java.io.IOException
 import java.util.UUID
@@ -22,8 +26,17 @@ internal class DraftField(
 ) {
     private var key = key
 
+    /** Whether this is the draft of a chat that has not started yet. */
+    val isNewChat: Boolean get() = key == NEW_CHAT_DRAFT
+
     var draft by mutableStateOf(drafts.load(key) ?: Draft(newId()))
         private set
+
+    /** How many picked files are still being copied. */
+    var importing by mutableIntStateOf(0)
+
+    /** Something to tell about the last attachment change. */
+    var note by mutableStateOf<String?>(null)
 
     /** False when the change could not be saved; the field keeps it either way. */
     fun edit(text: String): Boolean {
@@ -31,12 +44,23 @@ internal class DraftField(
         return save()
     }
 
+    /** False when the change could not be saved, as for [edit]. */
+    fun add(files: List<AttachedFile>): Boolean = setFiles(draft.files + files)
+
+    fun remove(id: String): Boolean = setFiles(draft.files.filterNot { it.id == id })
+
+    /** Sends the PDF [id] as the images in [pages], or as itself again when null. */
+    fun setPages(id: String, pages: List<AttachedFile>?): Boolean =
+        setFiles(draft.files.map { if (it.id == id) it.copy(pages = pages) else it })
+
     /**
      * Hands the trimmed draft to [onSend] and empties the field if the send took
-     * it from the store. False when the phone could not save it, so it did not go.
+     * it from the store. False when it did not go: there is nothing to send, there
+     * are too many attachments, or the phone could not save it.
      */
     fun send(onSend: (Draft) -> Unit): Boolean {
         val typed = draft
+        if (typed.isEmpty || !fits(typed.files)) return false
         val outgoing = typed.copy(text = typed.text.trim())
         try {
             drafts.save(key, outgoing)
@@ -57,9 +81,9 @@ internal class DraftField(
     }
 
     /**
-     * Shows the text a send gave back. A new chat's send returns it to the new
+     * Shows the text and files a send gave back. A new chat's send returns it to the new
      * chat's key even once the chat has its own, so [ownTurns] names the sends
-     * whose text belongs here.
+     * whose content belongs here.
      */
     fun adoptRestored(ownTurns: Set<String>) {
         val stored = drafts.load(key)
@@ -67,8 +91,13 @@ internal class DraftField(
         if (key == NEW_CHAT_DRAFT) return
         val returned = drafts.load(NEW_CHAT_DRAFT) ?: return
         if (returned.restoredFromTurnId !in ownTurns) return
-        val text = listOf(returned.text, draft.text).filter { it.isNotBlank() }.joinToString("\n")
-        draft = returned.copy(text = text)
+        // Blank text is left out so that it does not add empty lines.
+        val merged = mergeInFront(
+            returned.text.ifBlank { "" },
+            returned.files,
+            draft.copy(text = draft.text.ifBlank { "" }),
+        )
+        draft = returned.copy(text = merged.text, files = merged.files)
         if (save()) drafts.delete(NEW_CHAT_DRAFT, returned.id)
     }
 
@@ -84,6 +113,11 @@ internal class DraftField(
         } else if (save()) {
             drafts.delete(old, moved.id)
         }
+    }
+
+    private fun setFiles(files: List<AttachedFile>): Boolean {
+        draft = draft.copy(files = files)
+        return save()
     }
 
     private fun save(): Boolean = try {

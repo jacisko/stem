@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import sk.awantech.stem.R
+import sk.awantech.stem.core.chat.UserText
 import sk.awantech.stem.core.mdx.MdxCopy
 import sk.awantech.stem.core.wire.ActivityItem
 import sk.awantech.stem.core.wire.ChatMessage
@@ -84,26 +85,35 @@ internal fun MessageRow(message: ChatMessage, format: String?, onParsed: () -> U
 }
 
 @Composable
+private fun FileRow(name: String) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_paperclip), null, Modifier.size(16.dp))
+        Text(name, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
 private fun UserMessage(message: ChatMessage) {
+    // The server adds attached files' text and skip notes after what was typed.
+    val shown = UserText.split(message.content)
     Column(
         Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        message.attachments.orEmpty().forEach {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(painterResource(R.drawable.ic_paperclip), null, Modifier.size(16.dp))
-                Text(it.name ?: stringResource(R.string.file_label), style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        if (message.content.isNotEmpty()) {
+        val attached = message.attachments.orEmpty()
+        attached.forEach { FileRow(it.name ?: stringResource(R.string.file_label)) }
+        // Files other than images are named only in the appended text.
+        val listed = attached.mapNotNull { it.name }.toSet()
+        shown.names.filterNot { it in listed }.forEach { FileRow(it) }
+        if (shown.text.isNotEmpty()) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                 SelectionContainer {
                     Text(
-                        message.content,
+                        shown.text,
                         modifier = Modifier
                             .fillMaxWidth(0.8f)
                             .wrapContentWidth(Alignment.End)
@@ -113,6 +123,13 @@ private fun UserMessage(message: ChatMessage) {
                     )
                 }
             }
+        }
+        if (shown.skipped) {
+            Text(
+                stringResource(R.string.file_not_read),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
         if (message.steered == true) {
             Text(stringResource(R.string.sent_while_working), style = MaterialTheme.typography.labelSmall)

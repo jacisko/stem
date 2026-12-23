@@ -77,8 +77,16 @@ private fun Screen(app: AppModel, session: Session, route: Route) {
         Route.Chats -> ChatListScreen(session, folderId = null, open)
         is Route.Folder -> ChatListScreen(session, route.id, open)
         Route.Settings -> SettingsScreen(app, session)
-        is Route.Chat, is Route.NewChat ->
-            ChatScreen(session, route, app.drafts, open, onBack = { app.backStack.remove(route) })
+        is Route.Chat, is Route.NewChat -> ChatScreen(
+            session,
+            route,
+            app.drafts,
+            app.importer,
+            app.pendingShare,
+            app::takeShare,
+            open,
+            onBack = { app.backStack.remove(route) },
+        )
     }
 }
 

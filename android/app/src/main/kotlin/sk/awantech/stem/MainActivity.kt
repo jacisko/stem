@@ -1,6 +1,7 @@
 package sk.awantech.stem
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -18,7 +19,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // A recreated activity, or one reopened from recents, carries a link that was already handled.
+        // A recreated activity, or one reopened from recents, carries a link or a share that was already handled.
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
             handleLink(intent)
         }
@@ -36,5 +37,13 @@ class MainActivity : ComponentActivity() {
 
     private fun handleLink(intent: Intent) {
         intent.dataString?.let(model::handleLink)
+        model.handleShare(sharedBy(intent))
+    }
+
+    private fun sharedBy(intent: Intent): List<Uri> = when (intent.action) {
+        Intent.ACTION_SEND -> listOfNotNull(intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
+        Intent.ACTION_SEND_MULTIPLE ->
+            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty().filterNotNull()
+        else -> emptyList()
     }
 }

@@ -28,6 +28,9 @@ import sk.awantech.stem.core.Clock
 import sk.awantech.stem.core.CredentialStore
 import sk.awantech.stem.core.EventLog
 import sk.awantech.stem.core.Session
+import sk.awantech.stem.core.attach.AttachedFile
+import sk.awantech.stem.core.attach.AttachmentLimits
+import sk.awantech.stem.core.attach.sweep
 import sk.awantech.stem.core.chat.Draft
 import sk.awantech.stem.core.net.Problem
 import sk.awantech.stem.core.send.SendRecord
@@ -36,9 +39,11 @@ import sk.awantech.stem.core.wire.ChatListResult
 import sk.awantech.stem.core.wire.Credentials
 import sk.awantech.stem.core.wire.InboxState
 import sk.awantech.stem.core.wire.StartTurnInput
+import sk.awantech.stem.storage.FileAttachmentStore
 import sk.awantech.stem.storage.FileChatListCache
 import sk.awantech.stem.storage.FileDraftStore
 import sk.awantech.stem.storage.FileSendRecordStore
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -119,6 +124,8 @@ class PairingTest {
     private lateinit var drafts: FileDraftStore
     private lateinit var records: FileSendRecordStore
     private lateinit var cache: FileChatListCache
+    private lateinit var attachments: FileAttachmentStore
+    private lateinit var cameraShot: File
     private var forgotten = 0
 
     @Before
@@ -126,6 +133,8 @@ class PairingTest {
         drafts = FileDraftStore(folder.newFolder("drafts"))
         records = FileSendRecordStore(folder.newFolder("sends"))
         cache = FileChatListCache(folder.newFolder("cache"))
+        attachments = FileAttachmentStore(folder.newFolder("attachments"))
+        cameraShot = File(folder.newFolder("camera"), "pending.jpg")
     }
 
     @After
@@ -137,7 +146,7 @@ class PairingTest {
     }
 
     private fun pairing() = Pairing(
-        credentials, drafts, records, cache, scope,
+        credentials, drafts, records, cache, attachments, cameraShot, scope,
         allowLoopbackHttp = true,
         openSession = { Session(it, drafts, records, cache, TestClock, NoLog, scope).apply { start() } },
         onForgotten = { forgotten++ },
@@ -158,6 +167,15 @@ class PairingTest {
     private fun leaveData() {
         drafts.save("new", Draft("draft-2", "unsent"))
         cache.save("device-a", ChatListResult(emptyList(), null, InboxState()))
+    }
+
+    /** A copy old enough for a sweep to remove it, if nothing names it. */
+    private fun keepCopy(id: String): AttachedFile {
+        attachments.target(id, "jpg").apply {
+            writeText("jpeg")
+            assertTrue(setLastModified(System.currentTimeMillis() - 2 * AttachmentLimits.SWEEP_AGE_MS))
+        }
+        return AttachedFile(id, "$id.jpg", "image/jpeg", 4)
     }
 
     private suspend fun await(condition: () -> Boolean) = withTimeout(5_000) { while (!condition()) delay(10) }
@@ -324,6 +342,61 @@ class PairingTest {
         assertNull(cache.load("device-a"))
         assertEquals(1, forgotten)
         await { a.seen("devices:revoke") }
+    }
+
+    @Test
+    fun unpairClearsAttachments() = onThread {
+        val pairing = pairing()
+        pairing.connect(a.url, "good-code")
+        keepCopy("photo")
+
+        pairing.unpair()
+
+        assertTrue(attachments.ids().isEmpty())
+    }
+
+    @Test
+    fun unpairDeletesAPendingCameraShot() = onThread {
+        val pairing = pairing()
+        pairing.connect(a.url, "good-code")
+        cameraShot.writeText("jpeg")
+
+        pairing.unpair()
+
+        assertTrue(!cameraShot.exists())
+    }
+
+    @Test
+    fun serverSwitchClearsAttachmentsAfterCredentialsSaved() = onThread {
+        val pairing = pairing()
+        pairing.connect(a.url, "good-code")
+        keepCopy("photo")
+        credentials.failSave = true
+
+        assertEquals(Problem.PairingNotSaved, pairing.connect(b.url, "good-code"))
+
+        assertNotNull(attachments.file("photo"))
+
+        credentials.failSave = false
+        assertNull(pairing.connect(b.url, "good-code"))
+
+        assertTrue(attachments.ids().isEmpty())
+    }
+
+    @Test
+    fun lostPairingGivesFilesBackToDrafts() = onThread {
+        val entry = keepCopy("photo")
+        keepCopy("orphan")
+        records.save(record(serverUrl = a.url).copy(entries = listOf(entry)))
+        val pairing = pairing()
+
+        assertNull(pairing.connect(b.url, "good-code"))
+
+        assertEquals(listOf(entry), drafts.load("thread-1")?.files)
+        assertTrue(records.all().isEmpty())
+        assertNull(attachments.file("orphan"))
+        sweep(attachments, drafts, records, System.currentTimeMillis())
+        assertNotNull(attachments.file("photo"))
     }
 
     @Test

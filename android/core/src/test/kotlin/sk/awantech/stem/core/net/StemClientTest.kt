@@ -11,12 +11,15 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.SocketEffect
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import sk.awantech.stem.core.wire.Credentials
 import sk.awantech.stem.core.wire.StartTurnResult
 import java.util.concurrent.TimeUnit
@@ -25,6 +28,8 @@ class StemClientTest {
     private val server = MockWebServer()
     private lateinit var url: String
     private val http = HttpClients.rpc()
+
+    @get:Rule val folder = TemporaryFolder()
 
     @Before fun start() {
         server.start()
@@ -220,4 +225,58 @@ class StemClientTest {
         }
     }
 
+    private val bytes = ByteArray(100_000) { it.toByte() }
+
+    private fun upload(name: String = "a.png") = runBlocking {
+        val file = folder.newFile().apply { writeBytes(bytes) }
+        client().upload(file, name, "image/png")
+    }
+
+    private fun answerUploaded() =
+        answer(200, """{"ok":true,"result":{"handle":"stem-upload:1","name":"a.png","size":100000}}""")
+
+    @Test fun uploadSendsRawBytesWithTokenAndLength() {
+        answerUploaded()
+        upload()
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/upload", request.url.encodedPath)
+        assertEquals("Bearer test-token", request.headers["Authorization"])
+        assertEquals("image/png", request.headers["Content-Type"])
+        assertEquals("100000", request.headers["Content-Length"])
+        assertArrayEquals(bytes, request.body!!.toByteArray())
+    }
+
+    @Test fun uploadNameIsEncoded() {
+        answerUploaded()
+        upload("a&b#c.png")
+        assertEquals("a&b#c.png", server.takeRequest().url.queryParameter("name"))
+    }
+
+    @Test fun uploadReturnsHandle() {
+        answerUploaded()
+        assertEquals(Uploaded("stem-upload:1", "a.png", 100_000), upload())
+    }
+
+    @Test fun uploadTooLargeIsRefusedReadably() {
+        answer(413, """{"ok":false,"error":"that file is too large to upload"}""")
+        assertEquals("This file is larger than 100 MB", failure<StemFailure.Refused> { upload() }.message)
+    }
+
+    @Test fun uploadUnauthorizedIs401() {
+        answer(401, """{"ok":false,"error":"unauthorized"}""")
+        failure<StemFailure.Unauthorized> { upload() }
+    }
+
+    @Test fun uploadServerErrorIsUnknown() {
+        answer(500, """{"ok":false,"error":"boom"}""")
+        assertEquals(Problem.Status("upload", 500), failure<StemFailure.Unknown> { upload() }.problem)
+    }
+
+    @Test fun uploadBodyIsOneShot() {
+        server.enqueue(MockResponse.Builder().code(503).addHeader("Retry-After", "0").build())
+        answerUploaded()
+        failure<StemFailure.Unknown> { upload() }
+        assertEquals(1, server.requestCount)
+    }
 }

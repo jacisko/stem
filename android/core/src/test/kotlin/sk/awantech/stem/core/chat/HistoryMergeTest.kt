@@ -117,6 +117,17 @@ class HistoryMergeTest {
     }
 
     @Test
+    fun emptyTextOptimisticWithFilesMatchesOnlyByTurnId() {
+        val sending = loaded.after(ChatInput.LocalSend("t1", "", listOf("a.pdf")))
+        val local = sending.messages.last()
+        val other = ChatMessage(id = "e1", role = "user", content = "", runtimeTurnId = "other")
+        assertEquals(listOf(old, local, other), sending.after(loaded(1, old, other)).messages)
+
+        val saved = ChatMessage(id = "e2", role = "user", content = "", runtimeTurnId = "t1")
+        assertEquals(listOf(old, other, saved), sending.after(loaded(1, old, other, saved)).messages)
+    }
+
+    @Test
     fun loadSettlesATurnTheServerNoLongerRuns() {
         val stale = loaded.copy(running = true, activeTurnId = "gone")
         assertFalse(stale.feed(loaded(1, old), liveTurns = emptyMap(), live = true).first.running)

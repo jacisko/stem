@@ -3,6 +3,8 @@ package sk.awantech.stem.core.send
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import sk.awantech.stem.core.attach.AttachedFile
+import sk.awantech.stem.core.attach.Upload
 import sk.awantech.stem.core.wire.StartTurnInput
 
 /** One send that is not settled yet, as it is kept on the device. */
@@ -11,7 +13,7 @@ data class SendRecord(
     // Written even at its default, so that a file always says which format it has.
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault
-    val version: Int = 1,
+    val version: Int = 2,
     val turnId: String,
     val input: StartTurnInput,
     val draftKey: String,
@@ -28,8 +30,14 @@ data class SendRecord(
     val lastSeenMs: Long? = null,
     /** The server this send was for; it may reach no other on its own. */
     val serverUrl: String? = null,
+    /** The attachments of the message. */
+    val entries: List<AttachedFile> = emptyList(),
+    /** The handle each upload file got, by the file's id. */
+    val uploads: Map<String, Upload> = emptyMap(),
+    /** When the start request of a send with files went out; null before that. */
+    val postedAtMs: Long? = null,
 ) {
     enum class State { Sending, AskUser }
 
-    enum class AskReason { Interrupted, TooOld, Stopped }
+    enum class AskReason { Interrupted, TooOld, Stopped, NotFound, UploadFailed }
 }

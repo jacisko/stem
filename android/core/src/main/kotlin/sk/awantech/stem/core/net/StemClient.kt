@@ -20,14 +20,17 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.Response
 import okio.BufferedSink
+import okio.source
 import sk.awantech.stem.core.wire.Credentials
 import sk.awantech.stem.core.wire.StemJson
 import sk.awantech.stem.core.wire.str
+import java.io.File
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -44,8 +47,16 @@ sealed class StemFailure(val problem: Problem, message: String) : Exception(mess
     class Unknown(problem: Problem, message: String) : StemFailure(problem, message)
 }
 
-/** HTTP side of the server transport: `/rpc`, `/channels`, `/pair`. */
-class StemClient(val creds: Credentials, private val http: OkHttpClient = HttpClients.rpc()) {
+/** A file the server holds for a later turn, named by [handle]. */
+@Serializable
+data class Uploaded(val handle: String, val name: String, val size: Long)
+
+/** HTTP side of the server transport: `/rpc`, `/channels`, `/upload`, `/pair`. */
+class StemClient(
+    val creds: Credentials,
+    private val http: OkHttpClient = HttpClients.rpc(),
+    private val upload: OkHttpClient = HttpClients.upload(),
+) {
 
     /** Calls a server channel. Args are positional, like the desktop preload. */
     suspend fun <T> call(channel: String, args: List<JsonElement>, result: KSerializer<T>): T =
@@ -62,6 +73,22 @@ class StemClient(val creds: Credentials, private val http: OkHttpClient = HttpCl
         return decode("channels", accept("channels", http.answer(request)), ListSerializer(String.serializer()))
     }
 
+    /** Sends the bytes of [file] for a later turn to attach. */
+    suspend fun upload(file: File, name: String, mime: String): Uploaded {
+        val url = endpoint(creds.serverUrl, "upload").newBuilder().addQueryParameter("name", name).build()
+        val request = authorized(url).post(OneShotFile(file, mime)).build()
+        val answer = upload.answer(request)
+        return when (answer.status) {
+            200 -> decode("upload", accept("upload", answer), Uploaded.serializer())
+            401 -> throw StemFailure.Unauthorized()
+            413 -> throw StemFailure.Refused("This file is larger than 100 MB")
+            else -> throw StemFailure.Unknown(
+                Problem.Status("upload", answer.status),
+                "upload failed (HTTP ${answer.status})",
+            )
+        }
+    }
+
     private suspend fun rpc(channel: String, args: List<JsonElement>, discardResult: Boolean): JsonElement {
         val body = buildJsonObject {
             put("channel", channel)
@@ -73,8 +100,10 @@ class StemClient(val creds: Credentials, private val http: OkHttpClient = HttpCl
         return accept(channel, http.answer(request.build()))
     }
 
-    private fun authorized(path: String): Request.Builder = Request.Builder()
-        .url(endpoint(creds.serverUrl, path))
+    private fun authorized(path: String): Request.Builder = authorized(endpoint(creds.serverUrl, path))
+
+    private fun authorized(url: HttpUrl): Request.Builder = Request.Builder()
+        .url(url)
         .header("Authorization", "Bearer ${creds.token}")
 
     @Serializable
@@ -176,5 +205,15 @@ private class OneShotJson(value: JsonElement) : RequestBody() {
     override fun isOneShot(): Boolean = true
     override fun writeTo(sink: BufferedSink) {
         sink.write(bytes)
+    }
+}
+
+/** A file's bytes, streamed from disk and, like [OneShotJson], sent only once. */
+private class OneShotFile(private val file: File, private val mime: String) : RequestBody() {
+    override fun contentType(): MediaType? = mime.toMediaTypeOrNull()
+    override fun contentLength(): Long = file.length()
+    override fun isOneShot(): Boolean = true
+    override fun writeTo(sink: BufferedSink) {
+        file.source().use { sink.writeAll(it) }
     }
 }

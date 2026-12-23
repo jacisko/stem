@@ -15,6 +15,15 @@ class HttpClientsTest {
 
     @After fun tearDown() = server.close()
 
+    @Test fun uploadHasNoCallTimeout() {
+        val upload = HttpClients.upload()
+        assertEquals(0, upload.callTimeoutMillis)
+        assertEquals(60_000, upload.readTimeoutMillis)
+        assertEquals(60_000, upload.writeTimeoutMillis)
+        assertEquals(15_000, upload.connectTimeoutMillis)
+        assertEquals(false, upload.retryOnConnectionFailure)
+    }
+
     @Test fun idleConnectionIsDroppedBeforeTheServerClosesIt() {
         server.enqueue(MockResponse.Builder().body("ok").build())
         val client = HttpClients.rpc()

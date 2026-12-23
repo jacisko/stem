@@ -18,7 +18,9 @@ object HistoryMerge {
             m.runtimeTurnId?.let { rt ->
                 out.indexOfFirst { it.role == m.role && sameTurn(it, rt) }.takeIf { it >= 0 }?.let { return it }
             }
-            if (m.optimistic) {
+            // A message without text, or with files, looks like any other such
+            // message, so only its id or turn can match it.
+            if (m.optimistic && m.content.isNotBlank() && m.attachments.isNullOrEmpty()) {
                 val text = m.content.trim()
                 return out.indexOfLast { it.role == "user" && it.content.trim() == text }.takeIf { it >= 0 }
             }

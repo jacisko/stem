@@ -1,13 +1,17 @@
 package sk.awantech.stem.storage
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import sk.awantech.stem.core.EventLog
+import sk.awantech.stem.core.attach.AttachedFile
 import sk.awantech.stem.core.chat.Draft
 import sk.awantech.stem.core.send.SendRecord
 import sk.awantech.stem.core.wire.ChatListResult
@@ -15,6 +19,7 @@ import sk.awantech.stem.core.wire.ChatSummary
 import sk.awantech.stem.core.wire.InboxState
 import sk.awantech.stem.core.wire.StartTurnInput
 import java.io.File
+import java.util.UUID
 
 class FileStorageTest {
     @get:Rule
@@ -49,8 +54,87 @@ class FileStorageTest {
     }
 
     @Test
+    fun streamWriteIsAtomic() {
+        val file = File(temp.root, "sub/a.bin")
+        val bytes = ByteArray(100_000) { it.toByte() }
+        assertEquals(bytes.size.toLong(), AtomicFiles.write(file, bytes.inputStream(), limit = bytes.size.toLong()))
+        assertArrayEquals(bytes, file.readBytes())
+        assertEquals(listOf("a.bin"), names(file.parentFile!!))
+    }
+
+    @Test
+    fun streamWriteStopsAtLimit() {
+        val dir = temp.newFolder("copies")
+        assertThrows(TooLargeException::class.java) {
+            AtomicFiles.write(File(dir, "a.bin"), ByteArray(100_000).inputStream(), limit = 99_999)
+        }
+        assertEquals(emptyList<String>(), names(dir))
+    }
+
+    @Test
+    fun fileFindsCopyByIdWithAnyExtension() {
+        val store = FileAttachmentStore(File(temp.root, "attachments"))
+        assertNull(store.file("a"))
+        AtomicFiles.write(store.target("a", "jpg"), byteArrayOf(1))
+        AtomicFiles.write(store.target("b", "pdf"), byteArrayOf(2))
+        File(temp.root, "attachments/c.pdf.tmp").writeText("half")
+        assertEquals(store.target("a", "jpg"), store.file("a"))
+        assertEquals(store.target("b", "pdf"), store.file("b"))
+        assertNull(store.file("c"))
+        val id = store.newId()
+        assertEquals(id, UUID.fromString(id).toString())
+        assertNotEquals(id, store.newId())
+    }
+
+    @Test
+    fun idsStripExtensionsAndSkipTmp() {
+        val dir = File(temp.root, "attachments")
+        val store = FileAttachmentStore(dir)
+        assertEquals(emptyMap<String, Long>(), store.ids())
+        AtomicFiles.write(store.target("a", "jpg"), byteArrayOf(1))
+        AtomicFiles.write(store.target("b", "pdf"), byteArrayOf(2))
+        store.target("a", "jpg").setLastModified(1_000_000)
+        store.target("b", "pdf").setLastModified(2_000_000)
+        File(dir, "c.pdf.tmp").writeText("half")
+        assertEquals(mapOf("a" to 1_000_000L, "b" to 2_000_000L), store.ids())
+    }
+
+    @Test
+    fun deleteRemovesTheCopyAndItsLeftover() {
+        val dir = File(temp.root, "attachments")
+        val store = FileAttachmentStore(dir)
+        AtomicFiles.write(store.target("a", "jpg"), byteArrayOf(1))
+        AtomicFiles.write(store.target("ab", "jpg"), byteArrayOf(2))
+        File(dir, "a.pdf.tmp").writeText("half")
+        store.delete("a")
+        assertEquals(listOf("ab.jpg"), names(dir))
+    }
+
+    @Test
+    fun clearAllEmptiesFolder() {
+        val dir = File(temp.root, "attachments")
+        val store = FileAttachmentStore(dir)
+        store.clearAll()
+        AtomicFiles.write(store.target("a", "jpg"), byteArrayOf(1))
+        File(dir, "b.pdf.tmp").writeText("half")
+        store.clearAll()
+        assertEquals(emptyList<String>(), names(dir))
+    }
+
+    @Test
     fun missingFileIsNotReportedAsBroken() {
         assertNull(AtomicFiles.read(File(temp.root, "a.json"), { it }, log))
+        assertEquals(emptyList<String>(), events)
+    }
+
+    @Test
+    fun fileGoneBetweenCheckAndReadIsNotReportedAsBroken() {
+        // Seen as there, then gone when read, as when another write removes it in between.
+        val vanished = object : File(temp.root, "a.json") {
+            override fun exists() = true
+        }
+        assertNull(AtomicFiles.read(vanished, { it }, log))
+        assertEquals(emptyList<String>(), names(temp.root))
         assertEquals(emptyList<String>(), events)
     }
 
@@ -87,6 +171,48 @@ class FileStorageTest {
         store.save("new", Draft("d1", " \n"))
         assertNull(store.load("new"))
         assertEquals(emptyList<String>(), names(dir))
+    }
+
+    private val photo = AttachedFile("f1", "a.jpg", "image/jpeg", 10)
+
+    @Test
+    fun draftWithOnlyAPhotoIsSaved() {
+        val dir = temp.newFolder("drafts")
+        val draft = Draft("d1", files = listOf(photo))
+        FileDraftStore(dir, log).save("new", draft)
+        assertEquals(listOf("new.json"), names(dir))
+        assertEquals(draft, FileDraftStore(dir, log).load("new"))
+    }
+
+    @Test
+    fun emptyDraftLeavesNoFile() {
+        val dir = temp.newFolder("drafts")
+        val store = FileDraftStore(dir, log)
+        store.save("new", Draft("d1", files = listOf(photo)))
+        store.save("new", Draft("d1"))
+        assertNull(store.load("new"))
+        assertEquals(emptyList<String>(), names(dir))
+    }
+
+    @Test
+    fun todayDraftWithoutFilesLoads() {
+        val dir = temp.newFolder("drafts")
+        File(dir, "new.json").writeText("""{"id":"d1","text":"hello"}""")
+        assertEquals(Draft("d1", "hello"), FileDraftStore(dir, log).load("new"))
+        assertEquals(emptyList<String>(), events)
+    }
+
+    @Test
+    fun allListsEverySavedDraft() {
+        val dir = temp.newFolder("drafts")
+        val store = FileDraftStore(dir, log)
+        assertEquals(emptyList<Draft>(), FileDraftStore(File(temp.root, "none"), log).all())
+        store.save("new", Draft("d1", "hello"))
+        store.save("chat:t1", Draft("d2", files = listOf(photo)))
+        File(dir, "c.json.tmp").writeText("{half")
+        File(dir, "d.json").writeText("{half")
+        assertEquals(listOf("d1", "d2"), store.all().map { it.id }.sorted())
+        assertEquals(listOf("storage.broken"), events)
     }
 
     @Test

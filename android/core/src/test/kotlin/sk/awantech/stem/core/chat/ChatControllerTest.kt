@@ -5,6 +5,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.job
@@ -17,6 +18,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.After
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -24,14 +27,18 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import sk.awantech.stem.core.Session
+import sk.awantech.stem.core.attach.AttachedFile
 import sk.awantech.stem.core.fake.FakeClock
 import sk.awantech.stem.core.fake.FakeStemServer
+import sk.awantech.stem.core.fake.MemoryAttachmentFiles
 import sk.awantech.stem.core.fake.MemoryChatListCache
 import sk.awantech.stem.core.fake.MemoryDraftStore
 import sk.awantech.stem.core.fake.MemoryEventLog
 import sk.awantech.stem.core.fake.MemorySendRecordStore
 import sk.awantech.stem.core.fake.StartMode
 import sk.awantech.stem.core.net.ConnectionStatus
+import sk.awantech.stem.core.send.FileUploader
+import sk.awantech.stem.core.send.SendManager
 import sk.awantech.stem.core.send.SendRecord
 import sk.awantech.stem.core.send.SendStatus
 import sk.awantech.stem.core.wire.Channels
@@ -44,6 +51,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
 class ChatControllerTest {
+    @get:Rule val folder = TemporaryFolder()
+
     private val server = FakeStemServer().apply {
         handle(Channels.CHATS_LIST) { chatList() }
         handle(Channels.INBOX_SET_READ) { chatList() }
@@ -199,6 +208,61 @@ class ChatControllerTest {
         assertNull(chat.send("chat:$THREAD", Draft("d1", "hello")))
         delay(200)
         assertEquals(0, rpcs(Channels.BACKEND_START_TURN))
+    }
+
+    @Test fun filesOnlyDraftIsSent() = test {
+        val chat = opened()
+        val file = AttachedFile("f1", "a.pdf", "application/pdf", 10)
+        assertNotNull(chat.send("chat:$THREAD", Draft("d1", files = listOf(file))))
+    }
+
+    @Test fun emptyDraftIsRefused() = test {
+        val chat = opened()
+        assertNull(chat.send("chat:$THREAD", Draft("d1", "  ")))
+    }
+
+    @Test fun optimisticMessageShowsFileNames() = test {
+        server.startMode = StartMode.Hang
+        val chat = opened()
+        val pages = listOf(
+            AttachedFile("p1", "scan-1.jpg", "image/jpeg", 10),
+            AttachedFile("p2", "scan-2.jpg", "image/jpeg", 10),
+        )
+        val draft = Draft(
+            "d1",
+            "look",
+            files = listOf(
+                AttachedFile("f1", "scan.pdf", "application/pdf", 20, pages),
+                AttachedFile("f2", "photo.jpg", "image/jpeg", 10),
+            ),
+        )
+        val turn = chat.send("chat:$THREAD", draft)
+        val message = chat.state.value.messages.single { it.id == "local-$turn" }
+        assertEquals(listOf("scan-1.jpg", "scan-2.jpg", "photo.jpg"), message.attachments?.map { it.name })
+    }
+
+    @Test fun reshownBubbleKeepsFileRows() = test {
+        // A send manager that can upload, which the session gets only with an attachment store.
+        val files = MemoryAttachmentFiles(folder.newFolder()).apply { put("f1", "photo".toByteArray()) }
+        val log = MemoryEventLog()
+        val sends = SendManager(
+            session.client, session.connection, records, MemoryDraftStore(), FakeClock(1_000_000), log, scope,
+            pause = {},
+            uploader = FileUploader(session.client, files, session.connection, log) {},
+        )
+        val chat = ChatController(THREAD, null, session.client, session.connection, sends, session.chats, scope)
+        chat.open()
+        awaitRpc(Channels.INBOX_SET_READ)
+        server.failNextUploads(3)
+        val file = AttachedFile("f1", "photo.jpg", "image/jpeg", 5)
+        val turn = chat.send("chat:$THREAD", Draft("d1", "look", files = listOf(file)))!!
+        sends.sends.map { l -> l.firstOrNull { it.turnId == turn } }.filterIsInstance<SendStatus.AskUser>().first()
+        chat.state.first { s -> s.messages.none { it.id == "local-$turn" } }
+        // The start request hangs, so the bubble stays while the test looks at it.
+        server.startMode = StartMode.Hang
+        sends.sendAgain(turn)
+        val message = chat.state.map { s -> s.messages.firstOrNull { it.id == "local-$turn" } }.filterNotNull().first()
+        assertEquals(listOf("photo.jpg"), message.attachments?.map { it.name })
     }
 
     @Test fun aDismissedErrorIsGone() = test {

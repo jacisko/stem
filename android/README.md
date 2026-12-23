@@ -2,7 +2,7 @@
 
 A native Android port of the iPhone app in `ios/`. Ported from Stem 0.8.1 (`v0.8.1`).
 
-Milestone 1 is built: pairing, the chat list with folders, settings and unpairing, the chat screen with streaming, Send and Stop, safe sending, readable replies (MDX shown as text) and command approvals. [PARITY.md](PARITY.md) lists what is planned for each iOS file.
+Milestone 1 is built: pairing, the chat list with folders, settings and unpairing, the chat screen with streaming, Send and Stop, safe sending, readable replies (MDX shown as text) and command approvals. From milestone 3, attachments are built: photos, camera shots and PDFs, added with the "+" button or through Android's Share menu. [PARITY.md](PARITY.md) lists what is planned for each iOS file.
 
 There are two modules. `core` is plain Kotlin with no Android dependency, and `app` is the Android app. It needs Android 13 or later.
 
@@ -74,6 +74,8 @@ stem.signing.keyPassword=...
 
 Without them `./gradlew :app:assembleRelease` builds an unsigned APK.
 
+An older build ignores the files of unsent messages and drafts and may send the text alone. Send or discard messages with files before installing an older build.
+
 ## Pair
 
 Pairing works like the iPhone app's:
@@ -121,6 +123,10 @@ Windows PowerShell 5 corrupts the file on `>`, so run these in `cmd` or a POSIX 
 | No tab bar | Android has no Mail feature |
 | Chat list: search, New chat and the menu are at the bottom | Reach with one thumb on a large phone |
 | Approvals and unsent sends are hidden while searching | Keeps the few results near the field |
-| Planned, not built yet: composer extras ("+" menu, attachments, model pills, suggestions) | Deferred to milestones 3 and 4 |
+| Photos are shrunk to 2000 px and lose their location | Smaller upload; location is not sent |
+| PDFs can be sent as page images | The server reads only a PDF's text, so scans need it |
+| A message with files is not resent on its own | The user decides; Send again keeps the turn id |
+| Asks before uploading more than 20 MB on a metered network | Limits mobile data use |
+| Planned, not built yet: composer extras (model pills, suggestions) | Deferred to milestones 3 and 4 |
 
 To dictate, tap the message field, then the mic on your keyboard if it has one. The keyboard turns speech into text and decides where the audio goes; the app gets only the text, and Stem gets it when you tap Send.

@@ -57,7 +57,7 @@ object ChatReducer {
                 r.settleIfGone(liveTurns, live)
             }
             is ChatInput.QueueLoaded -> r.s = r.s.copy(queue = input.items)
-            is ChatInput.LocalSend -> r.localSend(input.turnId, input.text)
+            is ChatInput.LocalSend -> r.localSend(input.turnId, input.text, input.files)
             is ChatInput.SendAccepted -> r.accepted(input)
             is ChatInput.SendRemoved -> r.removed(input.turnId)
         }
@@ -333,10 +333,11 @@ object ChatReducer {
             stamp(turn)
         }
 
-        fun localSend(turnId: String, text: String) {
+        fun localSend(turnId: String, text: String, files: List<String>) {
             messages = messages + ChatMessage(
                 id = "local-$turnId", role = "user", content = text,
                 turnId = turnId, runtimeTurnId = turnId, optimistic = true,
+                attachments = files.map { MessageAttachment(kind = "file", name = it) }.ifEmpty { null },
             )
             s = s.copy(pendingTurnId = turnId, activeTurnId = turnId, running = true, activityLabel = ActivityLabel.Sending)
         }

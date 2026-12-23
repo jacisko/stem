@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonPrimitive
+import sk.awantech.stem.core.attach.names
 import sk.awantech.stem.core.net.Connection
 import sk.awantech.stem.core.net.ConnectionStatus
 import sk.awantech.stem.core.net.StemClient
@@ -104,16 +105,16 @@ class ChatController(
         _state.value = _state.value.copy(error = null)
     }
 
-    /** Returns the turn id, or null when the chat is busy or the text is blank. */
+    /** Returns the turn id, or null when the chat is busy or the draft is empty. */
     fun send(draftKey: String, draft: Draft): String? {
         val s = _state.value
-        if (busy(s) || draft.text.isBlank()) return null
+        if (busy(s) || draft.isEmpty) return null
         // A lost answer for a new chat is looked for among the chats that are not these.
         // Without the server's own list, the lookup reads the newest chats instead.
         val known = if (s.threadId == null && chatList.listedByServer) chatList.chats.value.map { it.threadId } else null
         val turnId = sends.send(draftKey, draft, s.threadId, folderId, known)
         followed[turnId] = Followed(turnId, shown = true)
-        dispatch(ChatInput.LocalSend(turnId, draft.text))
+        dispatch(ChatInput.LocalSend(turnId, draft.text, draft.files.names()))
         return turnId
     }
 
@@ -232,14 +233,14 @@ class ChatController(
                 f.turnId = turnId
                 // The new bubble first, so the chat never looks idle between the two ids.
                 if (f.shown) {
-                    dispatch(ChatInput.LocalSend(turnId, status.text))
+                    dispatch(ChatInput.LocalSend(turnId, status.text, status.files))
                     dispatch(ChatInput.SendRemoved(old))
                 }
             }
             when (status) {
                 is SendStatus.Sending, is SendStatus.Checking -> if (!f.shown) {
                     f.shown = true
-                    dispatch(ChatInput.LocalSend(turnId, status.text))
+                    dispatch(ChatInput.LocalSend(turnId, status.text, status.files))
                 }
                 is SendStatus.AskUser -> if (f.shown) {
                     f.shown = false

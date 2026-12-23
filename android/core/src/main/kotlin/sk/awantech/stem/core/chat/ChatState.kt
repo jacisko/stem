@@ -60,7 +60,7 @@ sealed interface ChatInput {
     data class QueueLoaded(val items: List<QueuedChatMessage>) : ChatInput
 
     /** The user sent [text] as turn [turnId]; its bubble shows before the server answers. */
-    data class LocalSend(val turnId: String, val text: String) : ChatInput
+    data class LocalSend(val turnId: String, val text: String, val files: List<String> = emptyList()) : ChatInput
 
     data class SendAccepted(val turnId: String, val result: StartTurnResult) : ChatInput
 

@@ -41,6 +41,14 @@ class ChatReducerTest {
 
     private val open = ChatState(threadId = "t1")
 
+    @Test
+    fun localSendWithFilesSetsAttachments() {
+        val s = open.after(ChatInput.LocalSend("p1", "", listOf("b.pdf", "a.jpg")))
+        val attachments = s.messages.single().attachments.orEmpty()
+        assertEquals(listOf("file", "file"), attachments.map { it.kind })
+        assertEquals(listOf("b.pdf", "a.jpg"), attachments.map { it.name })
+    }
+
     // Text offsets
 
     @Test

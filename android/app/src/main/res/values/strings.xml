@@ -131,6 +131,7 @@
     <string name="sent_while_working">Sent while working</string>
     <string name="not_sent">Not sent</string>
     <string name="file_label">File</string>
+    <string name="file_not_read">A file did not reach the model</string>
     <string name="sources">Sources</string>
     <plurals name="activity_steps">
         <item quantity="one">%1$d step</item>
@@ -139,7 +140,35 @@
     <string name="send_checking_this">Checking whether Stem got this…</string>
     <string name="send_interrupted">Stem received this but did not finish. Send it again?</string>
     <string name="send_maybe_not_sent">This may not have been sent. Send it again?</string>
+    <string name="send_upload_failed">Couldn\'t upload the files. Send again?</string>
     <string name="send_again">Send again</string>
+    <string name="attach">Attach</string>
+    <string name="attach_photos">Photos</string>
+    <string name="attach_camera">Camera</string>
+    <string name="attach_pdf">PDF</string>
+    <string name="remove_attachment">Remove %1$s</string>
+    <string name="send_pages_as_images">Send pages as images</string>
+    <string name="send_as_pdf">Send as PDF</string>
+    <plurals name="pdf_as_pages">
+        <item quantity="one">· %d page as an image</item>
+        <item quantity="other">· %d pages as images</item>
+    </plurals>
+    <plurals name="pages_left_out">
+        <item quantity="one">%1$d page left out</item>
+        <item quantity="other">%1$d pages left out</item>
+    </plurals>
+    <plurals name="files_left_out">
+        <item quantity="one">%1$d file left out</item>
+        <item quantity="other">%1$d files left out</item>
+    </plurals>
+    <string name="attach_not_supported">Only images and PDFs can be attached</string>
+    <string name="attach_too_large">This file is larger than 100 MB</string>
+    <string name="attach_unreadable">Couldn\'t read this file</string>
+    <string name="pdf_no_images">This PDF can\'t be turned into images</string>
+    <string name="no_camera_app">No camera app found</string>
+    <string name="too_many_attachments">At most 10 attachments and 20 files per message; remove some</string>
+    <string name="metered_question">Upload %1$s on a metered connection?</string>
+    <string name="size_mb">%1$d MB</string>
     <string name="edit">Edit</string>
     <string name="discard">Discard</string>
     <string name="queue_steering">Steering into this reply</string>

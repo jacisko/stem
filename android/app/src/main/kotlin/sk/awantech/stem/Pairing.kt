@@ -10,11 +10,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import sk.awantech.stem.core.AttachmentFiles
 import sk.awantech.stem.core.ChatListCache
 import sk.awantech.stem.core.CredentialStore
 import sk.awantech.stem.core.DraftStore
 import sk.awantech.stem.core.SendRecordStore
 import sk.awantech.stem.core.Session
+import sk.awantech.stem.core.attach.sweep
 import sk.awantech.stem.core.net.PairLink
 import sk.awantech.stem.core.net.Problem
 import sk.awantech.stem.core.net.StemClient
@@ -23,6 +25,7 @@ import sk.awantech.stem.core.send.SendRecord
 import sk.awantech.stem.core.send.restore
 import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.Credentials
+import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
 
@@ -37,6 +40,9 @@ class Pairing(
     private val drafts: DraftStore,
     private val records: SendRecordStore,
     private val cache: ChatListCache,
+    private val attachments: AttachmentFiles,
+    /** Where a photo from the camera waits until it is imported. */
+    private val cameraShot: File,
     private val scope: CoroutineScope,
     private val allowLoopbackHttp: Boolean,
     /** Makes and starts the session of a pairing. */
@@ -83,6 +89,8 @@ class Pairing(
                 drafts.restore(it)
                 records.delete(it.turnId)
             }
+            // The drafts now name the files of those sends, so their copies stay.
+            sweep(attachments, drafts, records, System.currentTimeMillis())
             same.filter { it.state == SendRecord.State.Sending }.forEach {
                 records.save(it.copy(state = SendRecord.State.AskUser, reason = SendRecord.AskReason.TooOld))
             }
@@ -123,6 +131,8 @@ class Pairing(
         }
         old.close()
         drafts.clearAll()
+        attachments.clearAll()
+        cameraShot.delete()
         cache.clear()
     }
 }

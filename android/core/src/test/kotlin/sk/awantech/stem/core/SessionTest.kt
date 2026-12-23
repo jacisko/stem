@@ -12,10 +12,13 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import sk.awantech.stem.core.chat.Draft
 import sk.awantech.stem.core.fake.FakeClock
 import sk.awantech.stem.core.fake.FakeStemServer
+import sk.awantech.stem.core.fake.MemoryAttachmentFiles
 import sk.awantech.stem.core.fake.MemoryChatListCache
 import sk.awantech.stem.core.fake.MemoryDraftStore
 import sk.awantech.stem.core.fake.MemoryEventLog
@@ -28,16 +31,18 @@ import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.StartTurnInput
 
 class SessionTest {
+    @get:Rule val folder = TemporaryFolder()
+
     private val server = FakeStemServer()
     private val records = MemorySendRecordStore()
     private val clock = FakeClock(1_000_000)
 
     @After fun closeServer() = server.close()
 
-    private fun test(block: suspend (Session) -> Unit) = runBlocking {
+    private fun test(attachments: AttachmentFiles? = null, block: suspend (Session) -> Unit) = runBlocking {
         val scope = CoroutineScope(coroutineContext + SupervisorJob())
         val session = Session(
-            server.creds, MemoryDraftStore(), records, MemoryChatListCache(), clock, MemoryEventLog(), scope,
+            server.creds, MemoryDraftStore(), records, MemoryChatListCache(), clock, MemoryEventLog(), scope, attachments,
         )
         try {
             withTimeout(20_000) { block(session) }
@@ -48,6 +53,43 @@ class SessionTest {
     }
 
     private fun starts() = server.rpcs.count { it.channel == Channels.BACKEND_START_TURN }
+
+    /** A store on the wall clock, which the copies' times come from. */
+    private fun copies(): MemoryAttachmentFiles {
+        clock.now = System.currentTimeMillis()
+        return MemoryAttachmentFiles(folder.newFolder())
+    }
+
+    private fun MemoryAttachmentFiles.putOrphan(id: String) = put(id, id.toByteArray(), ageMs = 25 * 3_600_000L)
+
+    /** The sweep runs off the session's thread, so its effect is waited for. */
+    private suspend fun MemoryAttachmentFiles.awaitGone(id: String) = withTimeout(5_000) {
+        while (id in ids()) delay(20)
+    }
+
+    @Test fun sweepRunsAfterStart() {
+        val files = copies()
+        files.putOrphan("old")
+        test(files) { session ->
+            session.start()
+            files.awaitGone("old")
+        }
+    }
+
+    @Test fun sweepRunsAfterSettle() {
+        val files = copies()
+        files.putOrphan("atStart")
+        test(files) { session ->
+            session.start()
+            files.awaitGone("atStart")
+            files.putOrphan("later")
+
+            session.sends.send("thread-9", Draft("d1", "hello"), "thread-9", null, null)
+            session.sends.sends.first { it.singleOrNull() is SendStatus.Accepted }
+
+            files.awaitGone("later")
+        }
+    }
 
     @Test fun anActionOutlivesItsCallerAndEndsWithTheSession() = test { session ->
         val finish = CompletableDeferred<Unit>()

@@ -10,8 +10,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import sk.awantech.stem.core.fake.FakeClock
 import sk.awantech.stem.core.fake.FakeStemServer
+import sk.awantech.stem.core.fake.MemoryAttachmentFiles
 import sk.awantech.stem.core.fake.MemoryDraftStore
 import sk.awantech.stem.core.fake.MemoryEventLog
 import sk.awantech.stem.core.fake.MemorySendRecordStore
@@ -25,6 +29,8 @@ import sk.awantech.stem.core.wire.StemJson
 
 /** A send manager against the fake server, with a clock and waits the test controls. */
 abstract class SendTestBed {
+    @get:Rule val folder = TemporaryFolder()
+
     protected val server = FakeStemServer().apply { handle(Channels.CHATS_LIST) { chatList() } }
     protected val records = MemorySendRecordStore()
     protected val drafts = MemoryDraftStore()
@@ -41,9 +47,19 @@ abstract class SendTestBed {
     protected var freshSnapshotRequests = 0
     protected var onFreshSnapshotRequest: () -> Unit = {}
 
+    /** The copies the manager's uploader reads. */
+    protected lateinit var files: MemoryAttachmentFiles
+
+    /** How often a send settled and its record was deleted. */
+    protected var settled = 0
+
     private var ids = 0
     lateinit var connection: Connection
     lateinit var manager: SendManager
+
+    @Before fun makeFiles() {
+        files = MemoryAttachmentFiles(folder.newFolder())
+    }
 
     @After fun closeServer() = server.close()
 
@@ -51,24 +67,28 @@ abstract class SendTestBed {
     protected fun test(live: Boolean = true, block: suspend CoroutineScope.() -> Unit) = runBlocking {
         val scope = CoroutineScope(coroutineContext + SupervisorJob())
         connection = Connection(server.creds, scope)
+        val pause: suspend (Long) -> Unit = {
+            pauses.add(it)
+            clock.advance(it)
+            onPause(it)
+        }
+        val client = StemClient(server.creds)
         manager = SendManager(
-            StemClient(server.creds),
+            client,
             connection,
             records,
             drafts,
             clock,
             log,
             scope,
-            pause = {
-                pauses.add(it)
-                clock.advance(it)
-                onPause(it)
-            },
+            pause = pause,
             requestFreshSnapshot = {
                 freshSnapshotRequests++
                 onFreshSnapshotRequest()
             },
             newTurnId = { "t${++ids}" },
+            uploader = FileUploader(client, files, connection, log, pause),
+            afterSettle = { settled++ },
         )
         try {
             withTimeout(20_000) {
