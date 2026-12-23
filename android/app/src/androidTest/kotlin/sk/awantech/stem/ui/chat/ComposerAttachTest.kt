@@ -77,6 +77,14 @@ class ComposerAttachTest {
         rule.runOnIdle { assertEquals("doc", askedPdf?.id) }
     }
 
+    @Test fun pdfChipShowsItHasAMenu() {
+        val field = field(files = listOf(pdf))
+        rule.setContent { AttachmentChips(field, onPages = { askedPages = it }, onPdf = {}) }
+        rule.onNodeWithContentDescription("PDF options").assertIsDisplayed().performClick()
+        rule.onNodeWithText("Send pages as images").performClick()
+        rule.runOnIdle { assertEquals(pdf, askedPages) }
+    }
+
     @Test fun pageModeShowsBesideALongName() {
         val long = AttachedFile("long", "A very long name for a quarterly report that goes on and on.pdf", "application/pdf", 100)
         val field = field(files = listOf(long))

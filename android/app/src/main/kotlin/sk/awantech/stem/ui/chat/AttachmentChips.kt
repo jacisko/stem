@@ -141,6 +141,13 @@ private fun PdfLabel(file: AttachedFile, onPages: (AttachedFile) -> Unit, onPdf:
                     maxLines = 1,
                 )
             }
+            // The chip opens a menu, which nothing else on it shows.
+            Icon(
+                painterResource(R.drawable.ic_chevron_down),
+                stringResource(R.string.pdf_options),
+                Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(

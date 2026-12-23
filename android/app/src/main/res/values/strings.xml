@@ -148,6 +148,7 @@
     <string name="attach_pdf">PDF</string>
     <string name="remove_attachment">Remove %1$s</string>
     <string name="send_pages_as_images">Send pages as images</string>
+    <string name="pdf_options">PDF options</string>
     <string name="send_as_pdf">Send as PDF</string>
     <plurals name="pdf_as_pages">
         <item quantity="one">· %d page as an image</item>
