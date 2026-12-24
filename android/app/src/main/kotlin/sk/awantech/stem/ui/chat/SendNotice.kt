@@ -102,7 +102,10 @@ fun SendNotice(status: SendStatus, sends: SendManager, confirmMetered: (Long, ()
                         }) {
                             Text(stringResource(R.string.send_again))
                         }
-                        TextButton(onClick = { act { sends.edit(status.turnId) } }) { Text(stringResource(R.string.edit)) }
+                        // A component's text never goes into the field, so there is nothing to edit.
+                        if (status.restoreOnRefuse) {
+                            TextButton(onClick = { act { sends.edit(status.turnId) } }) { Text(stringResource(R.string.edit)) }
+                        }
                         TextButton(onClick = { act { sends.discard(status.turnId) } }) {
                             Text(
                                 stringResource(R.string.discard),
@@ -114,7 +117,8 @@ fun SendNotice(status: SendStatus, sends: SendManager, confirmMetered: (Long, ()
                             )
                         }
                     }
-                    // Its text is already back in the field; this only removes the notice.
+                    // Its text is already back in the field, or dropped for a component's send;
+                    // this only removes the notice.
                     is SendStatus.Refused -> TextButton(onClick = { act { sends.discard(status.turnId) } }) {
                         Text(stringResource(R.string.ok))
                     }

@@ -1,10 +1,8 @@
 package sk.awantech.stem.core.mdx
 
 import sk.awantech.stem.core.markdown.InlineText
-import sk.awantech.stem.core.markdown.MarkdownParser
-import sk.awantech.stem.core.markdown.MdBlock
 
-/** A reply as something a person can read: blocks for a chat, one line for a preview. */
+/** A reply as something a person can read: one line for a preview, and no half-written tag at its end. */
 object ReadableReply {
     // Component tags (<FactChange … />, <Form …>) are markup, not words.
     private val componentTag = Regex(
@@ -27,11 +25,8 @@ object ReadableReply {
     )
     private val spaces = Regex("[$REGEX_SPACE]+")
 
-    fun blocks(text: String, format: String?): List<MdBlock> =
-        MarkdownParser.parse(if (format == "md") text else MdxCopy.markdown(dropUnfinishedTag(text)))
-
     /** A streaming reply can end inside a tag, which would show as text until its `>` arrives. */
-    private fun dropUnfinishedTag(text: String): String {
+    internal fun dropUnfinishedTag(text: String): String {
         var fence: MdxTreeParser.Fence? = null
         for (line in text.split("\n")) {
             val open = fence

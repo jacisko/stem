@@ -81,6 +81,7 @@ private fun Screen(app: AppModel, session: Session, route: Route) {
             session,
             route,
             app.drafts,
+            app.formDrafts,
             app.importer,
             app.pendingShare,
             app::takeShare,

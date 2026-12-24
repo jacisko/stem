@@ -13,10 +13,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import sk.awantech.stem.core.net.Problem
 import sk.awantech.stem.core.chat.Draft
+import sk.awantech.stem.core.compose.TurnSettings
 import sk.awantech.stem.core.fake.StartMode
 import sk.awantech.stem.core.send.SendRecord.AskReason
 import sk.awantech.stem.core.send.SendRecord.State
 import sk.awantech.stem.core.wire.Channels
+import sk.awantech.stem.core.wire.StartTurnInput
 import sk.awantech.stem.core.wire.idText
 import sk.awantech.stem.core.wire.str
 
@@ -28,11 +30,24 @@ class SendManagerTest : SendTestBed() {
         key: String = threadId ?: NEW,
         draftId: String = "d1",
         folderId: String? = null,
+        settings: TurnSettings = TurnSettings.NONE,
+        restoreOnRefuse: Boolean = true,
     ): String {
         val draft = Draft(draftId, text)
         drafts.save(key, draft)
-        return manager.send(key, draft, threadId, folderId, if (threadId == null) emptyList() else null)
+        val known = if (threadId == null) emptyList<String>() else null
+        return manager.send(key, draft, threadId, folderId, known, settings, restoreOnRefuse)
     }
+
+    /** A send from a component of a reply: its text never goes back to a field. */
+    private fun component(text: String = TEXT): String {
+        val draft = Draft("c1", text)
+        return manager.send(COMPONENT, draft, "chat-a", null, null, restoreOnRefuse = false)
+    }
+
+    private val chosen = TurnSettings("model-x", "high", "priority")
+
+    private fun StartTurnInput.settings() = TurnSettings(model, effort, serviceTier)
 
     private val refusal = StartMode.Status(400, """{"ok":false,"error":"Not allowed"}""")
     private val gateway = StartMode.Status(502, "Bad gateway")
@@ -54,8 +69,10 @@ class SendManagerTest : SendTestBed() {
         return id
     }
 
-    private suspend fun asked(text: String = TEXT): String {
-        val id = unanswered(text)
+    private suspend fun asked(text: String = TEXT, restoreOnRefuse: Boolean = true): String {
+        server.startMode = gateway
+        val id = send(text, restoreOnRefuse = restoreOnRefuse)
+        awaitStatus<SendStatus.Checking>(id)
         manager.stop(id)
         awaitStatus<SendStatus.AskUser>(id)
         return id
@@ -73,11 +90,29 @@ class SendManagerTest : SendTestBed() {
         val input = startTurns().single()
         assertEquals(id, input.turnId)
         assertEquals(TEXT, input.input)
-        assertEquals("md", input.format)
+        assertEquals("mdx", input.format)
         assertNull(input.threadId)
         assertNull(input.model)
         assertNull(input.effort)
         assertNull(input.serviceTier)
+    }
+
+    @Test fun settingsGoInStartRequest() = test {
+        val id = send(settings = chosen)
+        awaitStatus<SendStatus.Accepted>(id)
+        val input = startTurns().single()
+        assertEquals(chosen, input.settings())
+        assertEquals("mdx", input.format)
+    }
+
+    @Test fun resendKeepsSettings() = test {
+        server.startMode = gateway
+        val id = send(settings = chosen)
+        awaitStatus<SendStatus.Checking>(id)
+        server.startMode = StartMode.Normal
+        server.closeStreams()
+        awaitStatus<SendStatus.Accepted>(id)
+        assertEquals(listOf(chosen, chosen), startTurns().map { it.settings() })
     }
 
     @Test fun existingChatSendsNoFormat() = test {
@@ -96,6 +131,38 @@ class SendManagerTest : SendTestBed() {
         assertEquals(TEXT, drafts.load(NEW)?.text)
         assertEquals(id, drafts.load(NEW)?.restoredFromTurnId)
         assertTrue(records.all().isEmpty())
+    }
+
+    @Test fun componentRefusalRestoresNothing() = test {
+        server.startMode = refusal
+        drafts.save("chat-a", Draft("typed", "my own words"))
+        val id = component()
+        val refused = awaitStatus<SendStatus.Refused>(id)
+        assertFalse(refused.restoreOnRefuse)
+        assertNull(drafts.load(COMPONENT))
+        assertEquals("my own words", drafts.load("chat-a")?.text)
+        assertNull(drafts.load("chat-a")?.restoredFromTurnId)
+        assertTrue(records.all().isEmpty())
+    }
+
+    @Test fun componentEditRestoresNothing() = test {
+        val id = asked("old", restoreOnRefuse = false)
+        drafts.save(NEW, Draft("d2", "new"))
+        manager.edit(id)
+        assertEquals(Draft("d2", "new"), drafts.load(NEW))
+        assertTrue(records.all().isEmpty())
+        assertTrue(manager.sends.value.isEmpty())
+    }
+
+    @Test fun statusCarriesRestoreFlag() = test {
+        val typed = asked("typed")
+        val fromComponent = asked("tapped", restoreOnRefuse = false)
+        assertTrue(awaitStatus<SendStatus.AskUser>(typed).restoreOnRefuse)
+        assertFalse(awaitStatus<SendStatus.AskUser>(fromComponent).restoreOnRefuse)
+        assertFalse(records.all().single { it.turnId == fromComponent }.restoreOnRefuse)
+        server.startMode = refusal
+        val refused = awaitStatus<SendStatus.Refused>(send("plain", threadId = "chat-b"))
+        assertTrue(refused.restoreOnRefuse)
     }
 
     @Test fun unauthorizedRestoresDraft() = test {
@@ -472,5 +539,9 @@ class SendManagerTest : SendTestBed() {
             assertTrue(entry.ids.keys.all { it in setOf("turnId", "threadId", "result", "reason") })
             assertFalse(entry.toString().contains("dentist"))
         }
+    }
+
+    private companion object {
+        const val COMPONENT = "component:chat-a"
     }
 }

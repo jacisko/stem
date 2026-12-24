@@ -1,7 +1,9 @@
 package sk.awantech.stem.core.send
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import sk.awantech.stem.core.attach.AttachedFile
 import sk.awantech.stem.core.attach.Upload
@@ -17,6 +19,23 @@ class SendRecordTest {
         assertEquals(emptyList<AttachedFile>(), record.entries)
         assertEquals(emptyMap<String, Upload>(), record.uploads)
         assertNull(record.postedAtMs)
+    }
+
+    @Test fun oldRecordRestoresOnRefuse() {
+        val old = """{"version":2,"turnId":"t1","input":{"input":"hi","turnId":"t1"},""" +
+            """"draftKey":"new","draftId":"d1","firstAttemptMs":1}"""
+        assertTrue(StemJson.json.decodeFromString(SendRecord.serializer(), old).restoreOnRefuse)
+        val component = SendRecord(
+            turnId = "t1",
+            input = StartTurnInput("Yes", "thread-1", "t1"),
+            draftKey = "component:thread-1",
+            draftId = "d1",
+            firstAttemptMs = 1,
+            restoreOnRefuse = false,
+        )
+        val json = StemJson.json.encodeToJsonElement(SendRecord.serializer(), component)
+        assertEquals(2, json.int("version"))
+        assertFalse(StemJson.json.decodeFromJsonElement(SendRecord.serializer(), json).restoreOnRefuse)
     }
 
     @Test fun newRecordWritesVersionTwo() {

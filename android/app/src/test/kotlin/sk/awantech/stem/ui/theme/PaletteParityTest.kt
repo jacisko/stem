@@ -71,6 +71,16 @@ class PaletteParityTest {
             "code-bg" to t.codeBg,
             "code-ink" to t.codeInk,
             "field-edge" to t.fieldEdge,
+            "info" to t.info,
+            "series-1" to t.series1,
+            "series-2" to t.series2,
+            "series-3" to t.series3,
+            "series-4" to t.series4,
+            "series-5" to t.series5,
+            "series-6" to t.series6,
+            "series-7" to t.series7,
+            "series-8" to t.series8,
+            "series-other" to t.seriesOther,
         )
         // The compiler adds static and synthetic fields; the others are the properties.
         val properties = Tokens::class.java.declaredFields.count { !it.isSynthetic && !Modifier.isStatic(it.modifiers) }
@@ -89,7 +99,7 @@ class PaletteParityTest {
         val start = css.indexOf(opener)
         check(start >= 0) { "no \"$opener\" block in styles.css" }
         val from = start + opener.length
-        return Regex("--([a-z-]+):\\s*([^;]+);")
+        return Regex("--([a-z0-9-]+):\\s*([^;]+);")
             .findAll(css.substring(from, css.indexOf("\n}", from)))
             .associate { it.groupValues[1] to it.groupValues[2].trim() }
     }
@@ -102,7 +112,7 @@ class PaletteParityTest {
         Regex("#([0-9a-fA-F]{6})").matchEntire(value)?.let {
             return Color(0xFF000000 or it.groupValues[1].toLong(16))
         }
-        Regex("var\\(--([a-z-]+)\\)").matchEntire(value)?.let {
+        Regex("var\\(--([a-z0-9-]+)\\)").matchEntire(value)?.let {
             return resolve(it.groupValues[1], vars)
         }
         Regex("rgba\\((\\d+),\\s*(\\d+),\\s*(\\d+),\\s*([\\d.]+)\\)").matchEntire(value)?.let {

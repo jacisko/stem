@@ -38,10 +38,23 @@ internal class DraftField(
     /** Something to tell about the last attachment change. */
     var note by mutableStateOf<String?>(null)
 
+    /** Counts the changes made from outside the text field; the composer puts the caret at the end on each. */
+    var caretToEnd by mutableIntStateOf(0)
+        private set
+
     /** False when the change could not be saved; the field keeps it either way. */
     fun edit(text: String): Boolean {
         draft = draft.copy(text = text)
         return save()
+    }
+
+    /**
+     * Starts the text with [text] unless it already does, and has the caret put at the end. False when
+     * the change could not be saved, as for [edit].
+     */
+    fun prefix(text: String): Boolean {
+        caretToEnd++
+        return draft.text.startsWith(text) || edit(text + draft.text)
     }
 
     /** False when the change could not be saved, as for [edit]. */

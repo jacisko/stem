@@ -309,6 +309,28 @@ fun JsonElement.idText(): String {
     return if (number % 1.0 == 0.0) number.toLong().toString() else number.toString()
 }
 
+// Models
+
+@Serializable
+data class ModelServiceTier(val id: String, val name: String = id)
+
+@Serializable
+data class ModelSummary(
+    val id: String,
+    val displayName: String = id,
+    val description: String? = null,
+    val provider: String? = null,
+    val providerName: String? = null,
+    val supportedEfforts: List<String> = emptyList(),
+    val defaultEffort: String? = null,
+    val serviceTiers: List<ModelServiceTier> = emptyList(),
+    val isDefault: Boolean = false,
+    val contextWindow: Long? = null,
+    val input: List<String> = emptyList(),
+) {
+    val hasFast get() = serviceTiers.any { it.id == "priority" }
+}
+
 // Settings
 
 /** The slice of server settings the phone reads. */

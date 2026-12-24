@@ -2,12 +2,12 @@ package sk.awantech.stem.core.mdx
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import sk.awantech.stem.core.markdown.InlineText
 import sk.awantech.stem.core.markdown.MarkdownParser
 import sk.awantech.stem.core.markdown.MdBlock
 
 class ReadableReplyTest {
     private val tag = Regex("</?[A-Z][A-Za-z]*")
-    private val codeSpan = Regex("`+[^`]*`+")
 
     /** Everything a block list shows, code blocks and code spans left out. */
     private fun texts(blocks: List<MdBlock>): List<String> = blocks.flatMap { block ->
@@ -19,10 +19,21 @@ class ReadableReplyTest {
             is MdBlock.ListBlock -> block.items.flatMap(::texts)
             is MdBlock.Table -> block.header + block.rows.flatten()
             is MdBlock.Image -> listOf(block.alt)
-            is MdBlock.Component -> listOf(block.text)
             MdBlock.Rule -> emptyList()
         }
-    }.map { it.replace(codeSpan, "") }
+    }.map { text -> InlineText.parse(text).filterNot { it.code }.joinToString("") { it.text } }
+
+    /** The blocks with their inline text as it is drawn, where a tag written mid-sentence is dropped. */
+    private fun drawn(blocks: List<MdBlock>): List<Any> = blocks.map { block ->
+        when (block) {
+            is MdBlock.Heading -> block.level to InlineText.parse(block.text)
+            is MdBlock.Paragraph -> InlineText.parse(block.text)
+            is MdBlock.Quote -> drawn(block.blocks)
+            is MdBlock.ListBlock -> Triple(block.ordered, block.start, block.items.map(::drawn))
+            is MdBlock.Table -> (listOf(block.header) + block.rows).map { row -> row.map(InlineText::parse) }
+            else -> block
+        }
+    }
 
     private fun assertNoTags(message: String, blocks: List<MdBlock>) =
         assertEquals(message, emptyList<String>(), texts(blocks).filter(tag::containsMatchIn))
@@ -30,20 +41,20 @@ class ReadableReplyTest {
     @Test
     fun everyFixtureReadsLikeItsCopy() {
         for ((name, fixture) in Fixtures.load()) {
-            assertEquals(name, MarkdownParser.parse(fixture.copyMd), ReadableReply.blocks(fixture.mdx, null))
+            assertEquals(name, drawn(MarkdownParser.parse(fixture.copyMd)), drawn(readableBlocks(fixture.mdx)))
         }
     }
 
     @Test
     fun noComponentTagSurvives() {
-        for ((name, fixture) in Fixtures.load()) assertNoTags(name, ReadableReply.blocks(fixture.mdx, null))
+        for ((name, fixture) in Fixtures.load()) assertNoTags(name, readableBlocks(fixture.mdx))
     }
 
     @Test
     fun cutAnywhereNeverThrowsOrShowsTags() {
         for ((name, fixture) in Fixtures.load()) {
             for (end in 0..fixture.mdx.length step 37) {
-                assertNoTags("$name cut at $end", ReadableReply.blocks(fixture.mdx.substring(0, end), null))
+                assertNoTags("$name cut at $end", readableBlocks(fixture.mdx.substring(0, end)))
             }
         }
     }
@@ -51,18 +62,18 @@ class ReadableReplyTest {
     @Test
     fun halfWrittenTagIsHidden() {
         for (cut in listOf("<Cal", "</Callout", "<Chart title=\"a > b\" unit=\"")) {
-            assertEquals(cut, listOf(MdBlock.Paragraph("Hi")), ReadableReply.blocks("Hi\n\n$cut", null))
+            assertEquals(cut, listOf(MdBlock.Paragraph("Hi")), readableBlocks("Hi\n\n$cut"))
         }
-        assertEquals(listOf(MdBlock.Paragraph("Press")), ReadableReply.blocks("Press <Kb", null))
-        assertEquals(listOf(MdBlock.Paragraph("a < b")), ReadableReply.blocks("a < b", null))
-        assertEquals(listOf(MdBlock.Paragraph("a List<String")), ReadableReply.blocks("a List<String", null))
-        assertEquals(listOf(MdBlock.Code("", "<Cal")), ReadableReply.blocks("```\n<Cal", null))
+        assertEquals(listOf(MdBlock.Paragraph("Press")), readableBlocks("Press <Kb"))
+        assertEquals(listOf(MdBlock.Paragraph("a < b")), readableBlocks("a < b"))
+        assertEquals(listOf(MdBlock.Paragraph("a List<String")), readableBlocks("a List<String"))
+        assertEquals(listOf(MdBlock.Code("", "<Cal")), readableBlocks("```\n<Cal"))
     }
 
     @Test
-    fun mdFormatIsNotRewritten() {
+    fun everyReplyUsesTree() {
         val text = "<Callout>\n\nhi\n\n</Callout>"
-        assertEquals(MarkdownParser.parse(text), ReadableReply.blocks(text, "md"))
+        assertEquals(MarkdownParser.parse("> **Note:** hi"), readableBlocks(text))
     }
 
     @Test

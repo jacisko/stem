@@ -64,6 +64,9 @@ class MdxDataTest {
         assertEquals("1000000000000000.0", MdxFormat.jsNumber(1e15))
         // Out-of-range data parses to infinity; it must format rather than throw.
         assertEquals("infB", MdxFormat.compact(Double.POSITIVE_INFINITY))
+        // A value in full, as a chart's tooltip and table show it.
+        assertEquals("€12,500.5", MdxFormat.value(12500.5, "€"))
+        assertEquals("1,250,000 k", MdxFormat.value(1_250_000.0, "k"))
     }
 
     // Slashes are escaped the way the phone app writes nested values.

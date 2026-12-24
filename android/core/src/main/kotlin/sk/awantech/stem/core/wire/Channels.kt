@@ -8,14 +8,18 @@ object Channels {
     const val CHATS_OPEN = "chats:open"
     const val CHATS_DELETE = "chats:delete"
     const val CHATS_SET_FOLDER = "chats:setFolder"
+    const val CHATS_SET_FORMAT = "chats:setFormat"
     const val CHATS_QUEUE_LIST = "chats:queueList"
     const val CHATS_ENQUEUE = "chats:enqueue"
     const val BACKEND_START_TURN = "backend:startTurn"
     const val BACKEND_INTERRUPT_TURN = "backend:interruptTurn"
+    const val BACKEND_LIST_MODELS = "backend:listModels"
     const val INBOX_SET_READ = "inbox:setRead"
     const val INBOX_SET_ARCHIVED = "inbox:setArchived"
     const val EXEC_RESOLVE_APPROVAL = "exec:resolveApproval"
     const val SETTINGS_GET = "settings:get"
+    const val SETTINGS_UPDATE_DEFAULTS = "settings:updateDefaults"
+    const val SETTINGS_UPDATE_WEB_SEARCH = "settings:updateWebSearch"
     const val DEVICES_REVOKE = "devices:revoke"
 
     // Pushes

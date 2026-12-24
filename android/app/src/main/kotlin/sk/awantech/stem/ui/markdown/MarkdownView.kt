@@ -59,7 +59,7 @@ fun MarkdownView(blocks: List<MdBlock>) {
 }
 
 @Composable
-private fun Inline(text: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.bodyLarge) {
+internal fun Inline(text: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.bodyLarge) {
     val codeBackground = MaterialTheme.colorScheme.surfaceVariant
     val linkColour = MaterialTheme.colorScheme.primary
     val annotated = remember(text, linkColour, codeBackground) { annotate(text, linkColour, codeBackground) }
@@ -104,12 +104,11 @@ private fun Block(block: MdBlock) {
         is MdBlock.Table -> Table(block)
         MdBlock.Rule -> HorizontalDivider()
         is MdBlock.Image -> ImageLink(block.alt, block.url)
-        is MdBlock.Component -> if (block.text.isNotEmpty()) Inline(block.text)
     }
 }
 
 @Composable
-private fun CodeBlock(lang: String, text: String) {
+internal fun CodeBlock(lang: String, text: String) {
     val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {

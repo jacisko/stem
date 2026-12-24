@@ -3,11 +3,15 @@ package sk.awantech.stem.core.fake
 import sk.awantech.stem.core.AttachmentFiles
 import sk.awantech.stem.core.ChatListCache
 import sk.awantech.stem.core.Clock
+import sk.awantech.stem.core.ComposerPrefsStore
 import sk.awantech.stem.core.CredentialStore
 import sk.awantech.stem.core.DraftStore
 import sk.awantech.stem.core.EventLog
+import sk.awantech.stem.core.FormDraftStore
 import sk.awantech.stem.core.SendRecordStore
 import sk.awantech.stem.core.chat.Draft
+import sk.awantech.stem.core.compose.ComposerChoices
+import sk.awantech.stem.core.mdx.FormDraft
 import sk.awantech.stem.core.send.SendRecord
 import sk.awantech.stem.core.wire.ChatListResult
 import sk.awantech.stem.core.wire.Credentials
@@ -25,6 +29,32 @@ class MemoryCredentialStore : CredentialStore {
     override fun clear() {
         stored = null
     }
+}
+
+class MemoryComposerPrefs : ComposerPrefsStore {
+    private var stored: ComposerChoices? = null
+
+    override fun load(): ComposerChoices? = stored
+
+    override fun save(c: ComposerChoices) {
+        stored = c
+    }
+
+    override fun clear() {
+        stored = null
+    }
+}
+
+class MemoryFormDrafts : FormDraftStore {
+    private val drafts = mutableMapOf<String, FormDraft>()
+
+    override fun load(key: String): FormDraft? = drafts[key]
+
+    override fun save(key: String, draft: FormDraft) {
+        if (key.isNotEmpty()) drafts[key] = draft
+    }
+
+    override fun clear() = drafts.clear()
 }
 
 class MemoryDraftStore : DraftStore {

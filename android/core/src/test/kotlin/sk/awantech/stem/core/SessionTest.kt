@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.builtins.ListSerializer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -28,6 +29,8 @@ import sk.awantech.stem.core.net.ConnectionStatus
 import sk.awantech.stem.core.send.SendRecord
 import sk.awantech.stem.core.send.SendStatus
 import sk.awantech.stem.core.wire.Channels
+import sk.awantech.stem.core.wire.ModelSummary
+import sk.awantech.stem.core.wire.StemJson
 import sk.awantech.stem.core.wire.StartTurnInput
 
 class SessionTest {
@@ -105,6 +108,42 @@ class SessionTest {
         session.launch { ran = true }
         delay(100)
         assertEquals(false, ran)
+    }
+
+    private fun serveModels() = server.handle(Channels.BACKEND_LIST_MODELS) {
+        StemJson.json.encodeToJsonElement(
+            ListSerializer(ModelSummary.serializer()),
+            listOf(ModelSummary("a"), ModelSummary("b")),
+        )
+    }
+
+    private fun rpcs(channel: String) = server.rpcs.count { it.channel == channel }
+
+    @Test fun modelsRefreshedOnSnapshot() {
+        serveModels()
+        server.handle(Channels.SETTINGS_GET) {
+            StemJson.json.parseToJsonElement("""{"webSearch":{"main":true},"defaults":{"model":"b"}}""")
+        }
+        test { session ->
+            session.start()
+            session.composer.models.first { it.isNotEmpty() }
+            // The server's default is adopted only if its settings were already in place.
+            session.composer.choices.first { it.model == "b" }
+            val before = rpcs(Channels.BACKEND_LIST_MODELS)
+            session.connection.refresh()
+            while (rpcs(Channels.BACKEND_LIST_MODELS) == before) delay(10)
+        }
+    }
+
+    @Test fun modelsNotRefreshedWhenSettingsFail() {
+        // With no handler for the settings the fake server refuses the call.
+        serveModels()
+        test { session ->
+            session.start()
+            while (rpcs(Channels.SETTINGS_GET) == 0) delay(10)
+            delay(300)
+            assertEquals(0, rpcs(Channels.BACKEND_LIST_MODELS))
+        }
     }
 
     @Test fun aLostAnswerInBackgroundWaitsForTheForeground() = test { session ->

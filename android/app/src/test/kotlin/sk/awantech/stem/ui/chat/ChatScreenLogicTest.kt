@@ -10,8 +10,12 @@ import sk.awantech.stem.R
 import sk.awantech.stem.attach.RefuseReason
 import sk.awantech.stem.core.chat.ActivityLabel
 import sk.awantech.stem.core.chat.Approval
+import sk.awantech.stem.core.mdx.FormDraft
+import sk.awantech.stem.core.mdx.ReplyNodes
+import sk.awantech.stem.core.mdx.activeForm
 import sk.awantech.stem.core.send.SendRecord.AskReason
 import sk.awantech.stem.core.send.SendStatus
+import sk.awantech.stem.core.wire.ChatMessage
 import sk.awantech.stem.core.wire.ExecApprovalRequest
 import sk.awantech.stem.core.wire.InstructionsProposal
 import sk.awantech.stem.core.wire.McpAdminProposal
@@ -24,6 +28,44 @@ class ChatScreenLogicTest {
 
     private fun accepted(turn: String, thread: String?) =
         SendStatus.Accepted(turn, "text", thread, StartTurnResult(thread, turn))
+
+    private fun message(id: String, role: String, turn: String?, runtime: String? = null) =
+        ChatMessage(id, role, "text", turnId = turn, runtimeTurnId = runtime)
+
+    @Test fun rowKeysStayUniqueAcrossReload() {
+        val local = listOf(message("local-a", "user", "a"), message("assistant-a", "assistant", "a"))
+        val history = listOf(message("m1", "user", "a"), message("m2", "assistant", "a"))
+        assertEquals(rowKeys(local), rowKeys(history))
+        assertEquals(2, rowKeys(history).toSet().size)
+    }
+
+    @Test fun rowKeysHoldWhenHistoryNamesTheTurnByAnotherId() {
+        // The server's history puts its own entry id in turnId and keeps the sender's in runtimeTurnId.
+        val live = listOf(message("local-a", "user", "a", "a"), message("assistant-a", "assistant", "a", "a"))
+        val history = listOf(message("e1", "user", "e1", "a"), message("assistant-a", "assistant", "e1", "a"))
+        assertEquals(rowKeys(live), rowKeys(history))
+    }
+
+    @Test fun messagesThatShareATurnOrHaveNoneGetKeysOfTheirOwn() {
+        val messages = listOf(
+            message("m1", "assistant", "a"),
+            message("m2", "assistant", "a"),
+            message("m3", "system", null),
+            message("m4", "system", null),
+        )
+        assertEquals(4, rowKeys(messages).toSet().size)
+        assertEquals(listOf("m3", "m4"), rowKeys(messages).drop(2))
+    }
+
+    @Test fun theLatestReplyIsTheLastOneOfASettledChat() {
+        val asked = message("m1", "user", "a")
+        val replied = message("m2", "assistant", "a")
+        val notice = message("m3", "system", "a")
+        assertEquals("m2", latestReplyId(listOf(asked, replied, notice), busy = false))
+        assertNull(latestReplyId(listOf(asked, replied), busy = true))
+        assertNull(latestReplyId(listOf(replied, asked), busy = false))
+        assertNull(latestReplyId(emptyList(), busy = false))
+    }
 
     @Test fun noticesAreThoseOfThisChat() {
         val sends = listOf(sending("a", "t1"), sending("b", "t2"), sending("c", null), accepted("d", "t1"))
@@ -107,5 +149,32 @@ class ChatScreenLogicTest {
         assertEquals(R.string.attach_not_supported, refusalWords(RefuseReason.NotSupported))
         assertEquals(R.string.attach_too_large, refusalWords(RefuseReason.TooLarge))
         assertEquals(R.string.attach_unreadable, refusalWords(RefuseReason.Unreadable))
+    }
+
+    @Test fun formsInChatKeepChatAndReplyOrder() {
+        fun form(prompt: String) = "<Form prompt=\"$prompt\">\n<Field name=\"f\" label=\"F\" />\n</Form>"
+        val messages = listOf(
+            ChatMessage("m1", "assistant", form("A") + "\n\n<Callout>\n" + form("B") + "\n</Callout>", turnId = "t-a"),
+            ChatMessage("m2", "user", form("Typed by the user")),
+            ChatMessage("m3", "assistant", form("C")),
+        )
+        val forms = formsInChat("th", messages) { ReplyNodes.of(it.content) }
+        assertEquals(listOf("A", "B", "C"), forms.map { it.form.spec.prompt })
+        assertEquals(listOf(0, 0, 2), forms.map { it.row })
+        // A reply is known by its turn id, or by its id without one.
+        assertEquals("chat:th:t-a|A|f", forms[0].form.draftKey)
+        assertEquals("chat:th:m3|C|f", forms[2].form.draftKey)
+    }
+
+    @Test fun sentFormStaysSentWhenReloadChangesTurnId() {
+        val form = "<Form prompt=\"Trip\">\n<Field name=\"f\" label=\"F\" />\n</Form>"
+        val live = listOf(ChatMessage("assistant-a", "assistant", form, turnId = "a", runtimeTurnId = "a"))
+        val reloaded = listOf(ChatMessage("e2", "assistant", form, turnId = "e1", runtimeTurnId = "a"))
+        val sentKey = formsInChat("th", live) { ReplyNodes.of(it.content) }.single().form.draftKey
+        val drafts = mapOf(sentKey to FormDraft(mapOf("f" to listOf("x")), sent = true))
+
+        val after = formsInChat("th", reloaded) { ReplyNodes.of(it.content) }
+        assertEquals(sentKey, after.single().form.draftKey)
+        assertNull(activeForm(after.map { it.form }) { drafts[it] })
     }
 }

@@ -12,8 +12,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import sk.awantech.stem.core.AttachmentFiles
 import sk.awantech.stem.core.ChatListCache
+import sk.awantech.stem.core.ComposerPrefsStore
 import sk.awantech.stem.core.CredentialStore
 import sk.awantech.stem.core.DraftStore
+import sk.awantech.stem.core.FormDraftStore
 import sk.awantech.stem.core.SendRecordStore
 import sk.awantech.stem.core.Session
 import sk.awantech.stem.core.attach.sweep
@@ -43,6 +45,8 @@ class Pairing(
     private val attachments: AttachmentFiles,
     /** Where a photo from the camera waits until it is imported. */
     private val cameraShot: File,
+    private val composerPrefs: ComposerPrefsStore,
+    private val formDrafts: FormDraftStore,
     private val scope: CoroutineScope,
     private val allowLoopbackHttp: Boolean,
     /** Makes and starts the session of a pairing. */
@@ -82,11 +86,12 @@ class Pairing(
             // Left by a pairing that was lost rather than removed. Those for this
             // server wait for the user; no other server may get them. Another
             // address may still be the same server, so their text goes back to
-            // its draft instead of being lost.
+            // its draft instead of being lost, unless it came from a component
+            // of a reply, whose text is never put into a field.
             val server = paired.serverUrl.toHttpUrlOrNull()
             val (same, other) = left.partition { it.serverUrl?.toHttpUrlOrNull() == server }
             other.forEach {
-                drafts.restore(it)
+                if (it.restoreOnRefuse) drafts.restore(it)
                 records.delete(it.turnId)
             }
             // The drafts now name the files of those sends, so their copies stay.
@@ -134,5 +139,7 @@ class Pairing(
         attachments.clearAll()
         cameraShot.delete()
         cache.clear()
+        composerPrefs.clear()
+        formDrafts.clear()
     }
 }

@@ -6,6 +6,7 @@ import org.junit.Test
 import sk.awantech.stem.core.mdx.MdxDataParse
 import sk.awantech.stem.core.mdx.OJSON
 import sk.awantech.stem.core.mdx.ReadableReply
+import sk.awantech.stem.core.mdx.readableBlocks
 
 /** Reply text is untrusted: no shape of it may overflow the stack or keep a parser busy. */
 class HostileReplyTest {
@@ -20,19 +21,16 @@ class HostileReplyTest {
     }
 
     @Test fun deeplyNestedQuotesKeepTheirText() {
-        for (format in listOf("md", "mdx")) {
-            val blocks = ReadableReply.blocks(">".repeat(5_000) + " deepest", format)
-            assertTrue("deepest" in words(blocks))
-        }
+        assertTrue("deepest" in words(readableBlocks(">".repeat(5_000) + " deepest")))
     }
 
     @Test fun deeplyNestedListsKeepTheirText() {
-        assertTrue("deepest" in words(ReadableReply.blocks("- ".repeat(5_000) + "deepest", "md")))
+        assertTrue("deepest" in words(readableBlocks("- ".repeat(5_000) + "deepest")))
     }
 
     @Test fun deeplyNestedComponentsKeepTheirText() {
         val text = "<Callout>\n".repeat(2_000) + "deepest\n" + "</Callout>\n".repeat(2_000)
-        assertTrue("deepest" in words(ReadableReply.blocks(text, "mdx")))
+        assertTrue("deepest" in words(readableBlocks(text)))
     }
 
     @Test fun deeplyNestedEmphasisKeepsItsText() {
@@ -44,15 +42,15 @@ class HostileReplyTest {
 
     @Test fun aLongRunOfAttributeCharactersIsQuick() {
         val text = "<Callout " + "a".repeat(40_000) + ">\nbody\n</Callout>"
-        val blocks = quickly("attributes") { ReadableReply.blocks(text, "mdx") }
+        val blocks = quickly("attributes") { readableBlocks(text) }
         assertTrue("body" in words(blocks))
     }
 
     @Test fun manyTagsThatNeverCloseAreQuick() {
         val open = "<Kbd ".repeat(20_000)
-        quickly("tag line") { ReadableReply.blocks(open, "mdx") }
-        quickly("tags in prose") { ReadableReply.blocks("see $open", "mdx") }
-        quickly("tags before a backtick") { ReadableReply.blocks("see $open`", "mdx") }
+        quickly("tag line") { readableBlocks(open) }
+        quickly("tags in prose") { readableBlocks("see $open") }
+        quickly("tags before a backtick") { readableBlocks("see $open`") }
         quickly("inline") { InlineText.parse("see $open") }
         quickly("preview") { ReadableReply.preview("see $open") }
     }

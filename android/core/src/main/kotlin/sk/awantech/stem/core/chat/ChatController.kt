@@ -10,16 +10,19 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonPrimitive
 import sk.awantech.stem.core.attach.names
+import sk.awantech.stem.core.compose.DEFAULT_CHAT_FORMAT
+import sk.awantech.stem.core.compose.TurnSettings
 import sk.awantech.stem.core.net.Connection
 import sk.awantech.stem.core.net.ConnectionStatus
 import sk.awantech.stem.core.net.StemClient
 import sk.awantech.stem.core.net.StemFailure
-import sk.awantech.stem.core.send.NEW_CHAT_FORMAT
 import sk.awantech.stem.core.send.SendManager
 import sk.awantech.stem.core.send.SendStatus
 import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.ChatHistory
 import sk.awantech.stem.core.wire.QueuedChatMessage
+import java.io.IOException
+import java.util.UUID
 
 /**
  * One open chat: feeds the stream, history loads and this chat's sends into
@@ -37,6 +40,8 @@ class ChatController(
     private val scope: CoroutineScope,
     /** Whether the server may have a chat queue; an older one refuses the call. */
     private val queueAvailable: () -> Boolean = { true },
+    /** The composer's settings, asked for at each send. */
+    private val turnSettings: (newChat: Boolean) -> TurnSettings = { TurnSettings.NONE },
 ) {
     private val _state = MutableStateFlow(initialState(threadId))
     val state: StateFlow<ChatState> = _state.asStateFlow()
@@ -58,11 +63,16 @@ class ChatController(
         var turnId: String,
         /** Its bubble is in the transcript. */
         var shown: Boolean,
+        /** The format it asks a new chat to have. */
+        val format: String,
         /** [SendManager.sends] has listed it at least once. */
         var seen: Boolean = false,
     )
 
     private val followed = mutableMapOf<String, Followed>()
+
+    /** The format of the latest send on its way, which is the one a chat it makes will have. */
+    private var sentFormat = DEFAULT_CHAT_FORMAT
 
     private fun initialState(threadId: String?): ChatState {
         val row = threadId?.let { id -> chatList.chats.value.firstOrNull { it.threadId == id } }
@@ -105,15 +115,67 @@ class ChatController(
         _state.value = _state.value.copy(error = null)
     }
 
+    /**
+     * Switches this chat between "mdx" and "md". Shown at once, and taken back
+     * with the chat's error if the server does not get it.
+     */
+    fun setFormat(format: String) {
+        val id = _state.value.threadId ?: return
+        val previous = _state.value.format
+        _state.value = _state.value.copy(format = format)
+        scope.launch {
+            try {
+                client.run(Channels.CHATS_SET_FORMAT, listOf(JsonPrimitive(id), JsonPrimitive(format)))
+            } catch (e: StemFailure) {
+                _state.value = _state.value.copy(format = previous, error = e.problem)
+            }
+        }
+    }
+
     /** Returns the turn id, or null when the chat is busy or the draft is empty. */
-    fun send(draftKey: String, draft: Draft): String? {
+    fun send(draftKey: String, draft: Draft): String? = start(draftKey, draft, restoreOnRefuse = true)
+
+    /**
+     * Sends [text] from a component of a reply in this chat, under a draft of its
+     * own, so that the typed draft and its files stay as they are. A refusal drops
+     * the text. Returns the turn id, or null when the chat is busy, has no thread
+     * yet, or the send could not be recorded.
+     */
+    fun sendComponent(text: String): String? {
+        val s = _state.value
+        val threadId = s.threadId ?: return null
+        if (busy(s)) return null
+        return try {
+            // The same tap again, on a send that waits for the user, sends that one again
+            // under its turn id, so that the turn cannot run twice.
+            val waiting = sends.sends.value.firstOrNull {
+                it is SendStatus.AskUser && it.threadId == threadId && it.text == text && it.files.isEmpty()
+            }
+            if (waiting != null) {
+                // Followed by its first id, as [onSends] looks it up; its bubble comes back once it is on its way.
+                val first = waiting.replaces ?: waiting.turnId
+                // Only a chat that exists has components, so no chat is made by this send.
+                if (first !in followed) followed[first] = Followed(waiting.turnId, shown = false, DEFAULT_CHAT_FORMAT)
+                sends.sendAgain(waiting.turnId)
+                waiting.turnId
+            } else {
+                start("component:$threadId", Draft(UUID.randomUUID().toString(), text), restoreOnRefuse = false)
+            }
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    private fun start(draftKey: String, draft: Draft, restoreOnRefuse: Boolean): String? {
         val s = _state.value
         if (busy(s) || draft.isEmpty) return null
         // A lost answer for a new chat is looked for among the chats that are not these.
         // Without the server's own list, the lookup reads the newest chats instead.
         val known = if (s.threadId == null && chatList.listedByServer) chatList.chats.value.map { it.threadId } else null
-        val turnId = sends.send(draftKey, draft, s.threadId, folderId, known)
-        followed[turnId] = Followed(turnId, shown = true)
+        val settings = turnSettings(s.threadId == null)
+        val turnId = sends.send(draftKey, draft, s.threadId, folderId, known, settings, restoreOnRefuse)
+        sentFormat = settings.format ?: DEFAULT_CHAT_FORMAT
+        followed[turnId] = Followed(turnId, shown = true, sentFormat)
         dispatch(ChatInput.LocalSend(turnId, draft.text, draft.files.names()))
         return turnId
     }
@@ -169,7 +231,7 @@ class ChatController(
             connection.status.value == ConnectionStatus.Live,
         )
         // The first turn made the chat, in the format and privacy it was sent with.
-        if (before.threadId == null && next.threadId != null) next = next.copy(format = NEW_CHAT_FORMAT, isPrivate = false)
+        if (before.threadId == null && next.threadId != null) next = next.copy(format = sentFormat, isPrivate = false)
         _state.value = next
         _busy.value = busy(next)
         effects.forEach(::run)
@@ -227,6 +289,8 @@ class ChatController(
                 continue
             }
             f.seen = true
+            // An older send, sent again after a newer one, brings its own format back.
+            if (status !is SendStatus.AskUser && status !is SendStatus.Refused) sentFormat = f.format
             val turnId = status.turnId
             if (turnId != f.turnId) {
                 val old = f.turnId

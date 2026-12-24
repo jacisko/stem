@@ -16,9 +16,6 @@ sealed interface MdBlock {
 
     /** A line holding only a picture (`![alt](url)`). */
     data class Image(val alt: String, val url: String) : MdBlock
-
-    /** An MDX component shown as its text. [MarkdownParser] never makes one. */
-    data class Component(val name: String, val text: String) : MdBlock
 }
 
 object MarkdownParser {

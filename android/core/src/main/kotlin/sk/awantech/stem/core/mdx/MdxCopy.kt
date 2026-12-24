@@ -1,5 +1,8 @@
 package sk.awantech.stem.core.mdx
 
+import sk.awantech.stem.core.markdown.MarkdownParser
+import sk.awantech.stem.core.markdown.MdBlock
+
 /**
  * What "Copy" puts on the clipboard for a reply: plain Markdown with every MDX component turned
  * into the Markdown a person would have written for it (a Callout a quote, Steps a numbered list,
@@ -10,6 +13,9 @@ object MdxCopy {
 
     /** The reply as Markdown with no component tags left in it. */
     fun markdown(text: String): String = tidy(blocks(MdxTreeParser.parse(text).blocks))
+
+    /** One component as the blocks of its readable text. */
+    fun blocks(c: MdxComponent): List<MdBlock> = MarkdownParser.parse(tidy(block(c)))
 
     private fun blocks(list: List<MdxBlock>): String =
         list.map(::block).filter { it.trimBlank().isNotEmpty() }.joinToString("\n\n")

@@ -97,6 +97,9 @@ object MdxFormat {
         return withUnit(text, unit)
     }
 
+    /** A value in full, with its unit: what a chart's tooltip and table show. */
+    fun value(v: Double, unit: String? = null): String = withUnit(full(v), unit)
+
     /** US grouping; rounds half-even on the shortest decimal form, as the iOS number formatter does. */
     fun full(v: Double): String {
         if (v.isNaN()) return "NaN"

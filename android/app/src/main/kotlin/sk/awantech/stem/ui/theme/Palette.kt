@@ -24,7 +24,20 @@ data class Tokens(
     val codeBg: Color,
     val codeInk: Color,
     val fieldEdge: Color,
-)
+    val info: Color,
+    val series1: Color,
+    val series2: Color,
+    val series3: Color,
+    val series4: Color,
+    val series5: Color,
+    val series6: Color,
+    val series7: Color,
+    val series8: Color,
+    val seriesOther: Color,
+) {
+    /** The chart series colours in their fixed order. */
+    val series: List<Color> get() = listOf(series1, series2, series3, series4, series5, series6, series7, series8)
+}
 
 val LightTokens = Tokens(
     paper = Color(0xFFF6F4EF),
@@ -46,6 +59,16 @@ val LightTokens = Tokens(
     codeBg = Color(0xFF2B2723),
     codeInk = Color(0xFFF4EFE7),
     fieldEdge = Color(0xFF817C74),
+    info = Color(0xFF2B6CB0),
+    series1 = Color(0xFF2A78D6),
+    series2 = Color(0xFFEB6834),
+    series3 = Color(0xFF1BAF7A),
+    series4 = Color(0xFFEDA100),
+    series5 = Color(0xFFE87BA4),
+    series6 = Color(0xFF008300),
+    series7 = Color(0xFF4A3AA7),
+    series8 = Color(0xFFE34948),
+    seriesOther = Color(0xFFA29D93),
 )
 
 val DarkTokens = Tokens(
@@ -68,6 +91,16 @@ val DarkTokens = Tokens(
     codeBg = Color(0xFF161310),
     codeInk = Color(0xFFF4EFE7),
     fieldEdge = Color(0xFF938C82),
+    info = Color(0xFF2B6CB0),
+    series1 = Color(0xFF3987E5),
+    series2 = Color(0xFFD95926),
+    series3 = Color(0xFF199E70),
+    series4 = Color(0xFFC98500),
+    series5 = Color(0xFFD55181),
+    series6 = Color(0xFF008300),
+    series7 = Color(0xFF9085E9),
+    series8 = Color(0xFFE66767),
+    seriesOther = Color(0xFF6F6A61),
 )
 
 /**

@@ -4,6 +4,7 @@ import kotlinx.serialization.encodeToString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TypesTest {
@@ -27,6 +28,37 @@ class TypesTest {
 
     @Test fun displayTitleFallsBack() {
         assertNull(ChatSummary(threadId = "t", title = "", createdAt = 0.0, updatedAt = 0.0).displayTitle)
+    }
+
+    @Test fun modelListDecodesWithMissingFields() {
+        val m = StemJson.json.decodeFromString<List<ModelSummary>>("""[{"id":"m"}]""").single()
+        assertEquals("m", m.displayName)
+        assertFalse(m.isDefault)
+        assertEquals(emptyList<String>(), m.supportedEfforts)
+        assertEquals(emptyList<ModelServiceTier>(), m.serviceTiers)
+        assertEquals(emptyList<String>(), m.input)
+    }
+
+    @Test fun modelListDecodesIosShape() {
+        val m = StemJson.json.decodeFromString<ModelSummary>("""{"id":"gpt","displayName":"GPT","description":"d",
+          "provider":"openai","providerName":"OpenAI","supportedEfforts":["low","high"],"defaultEffort":"low",
+          "serviceTiers":[{"id":"priority","name":"Fast"}],"isDefault":true,"contextWindow":272000,
+          "input":["text","image"]}""")
+        assertEquals(
+            ModelSummary(
+                id = "gpt", displayName = "GPT", description = "d", provider = "openai", providerName = "OpenAI",
+                supportedEfforts = listOf("low", "high"), defaultEffort = "low",
+                serviceTiers = listOf(ModelServiceTier("priority", "Fast")), isDefault = true,
+                contextWindow = 272000, input = listOf("text", "image"),
+            ),
+            m,
+        )
+    }
+
+    @Test fun hasFastNeedsPriorityTier() {
+        fun model(tier: String) = StemJson.json.decodeFromString<ModelSummary>("""{"id":"m","serviceTiers":[{"id":"$tier"}]}""")
+        assertTrue(model("priority").hasFast)
+        assertFalse(model("flex").hasFast)
     }
 
     @Test fun helpersReadOnlyValuesOfTheirType() {

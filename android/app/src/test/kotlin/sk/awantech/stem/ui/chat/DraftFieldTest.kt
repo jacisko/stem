@@ -231,4 +231,17 @@ class DraftFieldTest {
         assertEquals(listOf(file("a")), store.load("chat:t9")?.files)
         assertEquals(listOf(file("a")), field.draft.files)
     }
+
+    @Test fun prefixAddsOnceCaretAtEnd() {
+        val field = field()
+        field.edit("is it far?")
+        val caret = field.caretToEnd
+        assertTrue(field.prefix("About “Where”: "))
+        assertEquals("About “Where”: is it far?", field.draft.text)
+        assertEquals("About “Where”: is it far?", store.load("chat:t1")?.text)
+        // Asked again, the text keeps one prefix, and the caret still goes to the end.
+        assertTrue(field.prefix("About “Where”: "))
+        assertEquals("About “Where”: is it far?", field.draft.text)
+        assertEquals(caret + 2, field.caretToEnd)
+    }
 }

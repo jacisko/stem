@@ -13,60 +13,74 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
-import sk.awantech.stem.core.markdown.MdBlock
-import sk.awantech.stem.core.mdx.ReadableReply
+import sk.awantech.stem.core.mdx.ReplyNode
+import sk.awantech.stem.core.mdx.ReplyNodes
 
-/** What a reply's blocks are worked out from. */
-internal data class ReplySource(val content: String, val format: String?)
-
-/** The blocks of the replies shown last, so that one scrolled back into view draws at once. */
+/** The nodes of the replies shown last, so that one scrolled back into view draws at once. */
 internal class ParsedReplies(private val size: Int) {
-    private val entries = object : LinkedHashMap<ReplySource, List<MdBlock>>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: Map.Entry<ReplySource, List<MdBlock>>) = size > this@ParsedReplies.size
+    private val entries = object : LinkedHashMap<String, List<ReplyNode>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<String, List<ReplyNode>>) = size > this@ParsedReplies.size
     }
 
-    operator fun get(source: ReplySource): List<MdBlock>? = entries[source]
+    operator fun get(content: String): List<ReplyNode>? = entries[content]
 
-    operator fun set(source: ReplySource, blocks: List<MdBlock>) {
-        entries[source] = blocks
+    operator fun set(content: String, nodes: List<ReplyNode>) {
+        entries[content] = nodes
     }
 }
 
 private val shownReplies = ParsedReplies(100)
 
 /**
- * Parses each of [sources] on [on] and hands the blocks to [show] on the
+ * Parses each of [contents] on [on] and hands the nodes to [show] on the
  * collecting thread. A reply that streams in changes faster than it parses:
  * what arrives meanwhile is skipped, all but the newest.
  */
 internal suspend fun parseReplies(
-    sources: Flow<ReplySource>,
+    contents: Flow<String>,
     cache: ParsedReplies,
     on: CoroutineDispatcher = Dispatchers.Default,
-    parse: (ReplySource) -> List<MdBlock> = { ReadableReply.blocks(it.content, it.format) },
-    show: (List<MdBlock>) -> Unit,
+    parse: (String) -> List<ReplyNode> = ReplyNodes::of,
+    show: (List<ReplyNode>) -> Unit,
 ) {
-    sources.conflate().collect { source ->
-        show(cache[source] ?: withContext(on) { parse(source) }.also { cache[source] = it })
+    contents.conflate().collect { content ->
+        show(cache[content] ?: withContext(on) { parse(content) }.also { cache[content] = it })
     }
 }
 
 /**
- * The blocks of a reply, worked out off the main thread: null until the first
+ * The nodes of each of [contents], parsed on [on] where [cache] does not have them yet. Called on
+ * the thread that owns [cache].
+ */
+internal suspend fun parsedAll(
+    contents: Set<String>,
+    cache: ParsedReplies = shownReplies,
+    on: CoroutineDispatcher = Dispatchers.Default,
+    parse: (String) -> List<ReplyNode> = ReplyNodes::of,
+): Map<String, List<ReplyNode>> {
+    val known = contents.associateWith { cache[it] }
+    val missing = known.filterValues { it == null }.keys
+    val parsed = if (missing.isEmpty()) emptyMap() else withContext(on) { missing.associateWith(parse) }
+    parsed.forEach { (content, nodes) -> cache[content] = nodes }
+    return known.mapValues { (content, nodes) -> nodes ?: parsed.getValue(content) }
+}
+
+/**
+ * The nodes of a reply, worked out off the main thread: null until the first
  * are ready. [onParsed] runs when they change, as the reply's height may too.
  */
 @Composable
-internal fun replyBlocks(content: String, format: String?, onParsed: () -> Unit): List<MdBlock>? {
-    val source by rememberUpdatedState(ReplySource(content, format))
+internal fun replyNodes(content: String, onParsed: () -> Unit): List<ReplyNode>? {
+    val source by rememberUpdatedState(content)
     val changed by rememberUpdatedState(onParsed)
-    var blocks by remember { mutableStateOf(shownReplies[source]) }
+    var nodes by remember { mutableStateOf(shownReplies[source]) }
     LaunchedEffect(Unit) {
         parseReplies(snapshotFlow { source }, shownReplies) {
-            if (it != blocks) {
-                blocks = it
+            if (it != nodes) {
+                nodes = it
                 changed()
             }
         }
     }
-    return blocks
+    return nodes
 }

@@ -6,7 +6,11 @@ import sk.awantech.stem.attach.RefuseReason
 import sk.awantech.stem.core.attach.AttachmentLimits
 import sk.awantech.stem.core.chat.ActivityLabel
 import sk.awantech.stem.core.chat.Approval
+import sk.awantech.stem.core.mdx.ComponentSpec
+import sk.awantech.stem.core.mdx.FormInMessage
+import sk.awantech.stem.core.mdx.ReplyNode
 import sk.awantech.stem.core.send.SendStatus
+import sk.awantech.stem.core.wire.ChatMessage
 
 // What the chat screen and its parts work out, apart from drawing it.
 
@@ -23,6 +27,69 @@ internal fun noticesFor(sends: List<SendStatus>, threadId: String?, started: Lis
 /** The chat a send of this screen made, once the server has taken it. */
 internal fun acceptedThread(sends: List<SendStatus>, started: List<String>): String? =
     sends.firstNotNullOfOrNull { send -> send.takeIf { it is SendStatus.Accepted && it.startedBy(started) }?.threadId }
+
+/**
+ * One list key for each message, unique in the list, so a row keeps its saved state when the history
+ * reload replaces a local message with the server's. That reload may give the turn another [ChatMessage.turnId];
+ * the sender's id then stays in [ChatMessage.runtimeTurnId]. Several messages share a turn, so the
+ * role and the order within the turn tell them apart.
+ */
+internal fun rowKeys(messages: List<ChatMessage>): List<String> {
+    val seen = mutableMapOf<String, Int>()
+    return messages.map { message ->
+        val turn = stableTurnId(message) ?: return@map message.id
+        val row = "${message.role}:$turn"
+        val nth = seen.getOrDefault(row, 0)
+        seen[row] = nth + 1
+        "$row:$nth"
+    }
+}
+
+/**
+ * The message's turn as it stays across the history reload: the server may give the turn another
+ * [ChatMessage.turnId] then, while [ChatMessage.runtimeTurnId] keeps the sender's id.
+ */
+private fun stableTurnId(message: ChatMessage): String? = message.runtimeTurnId ?: message.turnId
+
+/**
+ * What a reply's state is kept under, so that a sent form stays sent when the history reload
+ * replaces the message: its stable turn id, or its id without a turn.
+ */
+internal fun stableMessageId(message: ChatMessage): String = stableTurnId(message) ?: message.id
+
+/** The reply that ends a settled chat, the one place suggested replies show; null while one runs. */
+internal fun latestReplyId(messages: List<ChatMessage>, busy: Boolean): String? =
+    if (busy) null else messages.lastOrNull { it.role != "system" }?.takeIf { it.role != "user" }?.id
+
+/** A form of the chat and the index of its message. */
+internal data class ChatForm(val row: Int, val form: FormInMessage)
+
+/**
+ * The forms of the replies in [messages], in chat order and, within a reply, in the order they are
+ * written: the order [sk.awantech.stem.core.mdx.activeForm] needs to find the newest. [nodesOf]
+ * gives a reply's parsed nodes. A form's message is known by [stableMessageId].
+ */
+internal fun formsInChat(
+    threadId: String,
+    messages: List<ChatMessage>,
+    nodesOf: (ChatMessage) -> List<ReplyNode>,
+): List<ChatForm> = messages.withIndex().flatMap { (row, message) ->
+    if (message.role == "user" || message.role == "system") return@flatMap emptyList()
+    val key = stableMessageId(message)
+    forms(nodesOf(message)).map { ChatForm(row, FormInMessage(threadId, key, it)) }
+}
+
+private fun forms(nodes: List<ReplyNode>): List<ComponentSpec.Form> = nodes.flatMap { node ->
+    when (val spec = (node as? ReplyNode.Component)?.spec) {
+        is ComponentSpec.Form -> listOf(spec)
+        is ComponentSpec.Callout -> forms(spec.children)
+        is ComponentSpec.Steps -> forms(spec.children)
+        is ComponentSpec.Tabs -> spec.tabs.flatMap { forms(it.children) }
+        is ComponentSpec.Collapsible -> forms(spec.children)
+        is ComponentSpec.Children -> forms(spec.children)
+        else -> emptyList()
+    }
+}
 
 /** Whether the list is close enough to its end to keep following what arrives there. */
 internal fun nearEnd(lastIndex: Int, lastBottom: Int, total: Int, viewportEnd: Int, slack: Int): Boolean =

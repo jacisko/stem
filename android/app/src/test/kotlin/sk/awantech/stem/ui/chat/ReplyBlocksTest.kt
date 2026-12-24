@@ -8,13 +8,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
 import sk.awantech.stem.core.markdown.MdBlock
+import sk.awantech.stem.core.mdx.ReplyNode
+import sk.awantech.stem.core.mdx.ReplyNodes
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 
 class ReplyBlocksTest {
     private val worker = Executors.newSingleThreadExecutor()
 
-    private fun paragraph(source: ReplySource) = listOf(MdBlock.Paragraph(source.content))
+    private fun paragraph(content: String) = listOf<ReplyNode>(ReplyNode.Markdown(listOf(MdBlock.Paragraph(content))))
 
     @Test fun parsesOffTheCallingThreadAndShowsOnIt() = runBlocking {
         val caller = Thread.currentThread()
@@ -22,7 +24,7 @@ class ReplyBlocksTest {
         var shownOn: Thread? = null
 
         parseReplies(
-            flowOf(ReplySource("a", "md")),
+            flowOf("a"),
             ParsedReplies(4),
             worker.asCoroutineDispatcher(),
             parse = { parsedOn = Thread.currentThread(); paragraph(it) },
@@ -38,7 +40,7 @@ class ReplyBlocksTest {
         val parsed = mutableListOf<String>()
         val replies = flow {
             for (text in listOf("a", "ab", "abc", "abcd")) {
-                emit(ReplySource(text, "md"))
+                emit(text)
                 // Lets the collector take what was just sent.
                 kotlinx.coroutines.yield()
             }
@@ -49,7 +51,7 @@ class ReplyBlocksTest {
             replies,
             ParsedReplies(4),
             worker.asCoroutineDispatcher(),
-            parse = { allSent.await(); parsed += it.content; paragraph(it) },
+            parse = { allSent.await(); parsed += it; paragraph(it) },
         ) {}
 
         assertEquals(listOf("a", "abcd"), parsed)
@@ -60,10 +62,20 @@ class ReplyBlocksTest {
         val cache = ParsedReplies(4)
         var parses = 0
         repeat(2) {
-            parseReplies(flowOf(ReplySource("a", "md")), cache, worker.asCoroutineDispatcher(), { parses++; paragraph(it) }) {}
+            parseReplies(flowOf("a"), cache, worker.asCoroutineDispatcher(), { parses++; paragraph(it) }) {}
         }
 
         assertEquals(1, parses)
+        worker.shutdown()
+    }
+
+    @Test fun aReplyIsParsedIntoNodesByItsContentAlone() = runBlocking {
+        val cache = ParsedReplies(4)
+        val content = "<Callout>\nhi\n</Callout>"
+
+        parseReplies(flowOf(content), cache, worker.asCoroutineDispatcher()) {}
+
+        assertEquals(ReplyNodes.of(content), cache[content])
         worker.shutdown()
     }
 }

@@ -22,13 +22,16 @@ import sk.awantech.stem.attach.Importer
 import sk.awantech.stem.core.Clock
 import sk.awantech.stem.core.DraftStore
 import sk.awantech.stem.core.EventLog
+import sk.awantech.stem.core.FormDraftStore
 import sk.awantech.stem.core.Session
 import sk.awantech.stem.core.net.PairLink
 import sk.awantech.stem.core.net.Problem
 import sk.awantech.stem.storage.FileAttachmentStore
 import sk.awantech.stem.storage.FileChatListCache
+import sk.awantech.stem.storage.FileComposerPrefs
 import sk.awantech.stem.storage.FileDraftStore
 import sk.awantech.stem.storage.FileEventLog
+import sk.awantech.stem.storage.FileFormDrafts
 import sk.awantech.stem.storage.FileSendRecordStore
 import sk.awantech.stem.storage.KeystoreCredentialStore
 import sk.awantech.stem.ui.Route
@@ -70,6 +73,9 @@ class AppModel(app: Application) {
     /** Unsent messages, shared by the composers and the sends. */
     val drafts: DraftStore
 
+    /** Picks and typed answers of the forms in replies. */
+    val formDrafts: FormDraftStore
+
     /** Copies what the composer attaches into the app's own files. */
     val importer: Importer
 
@@ -83,6 +89,8 @@ class AppModel(app: Application) {
         val cache = FileChatListCache(File(app.cacheDir, "chat-list"), log)
         val attachments = FileAttachmentStore(File(app.filesDir, "attachments"))
         importer = Importer(app, attachments)
+        val composerPrefs = FileComposerPrefs(File(app.filesDir, "composer.json"), log)
+        formDrafts = FileFormDrafts(File(app.filesDir, "form-drafts.json"), log)
         val clock = DeviceClock()
         pairing = Pairing(
             credentials = KeystoreCredentialStore(app, log),
@@ -91,10 +99,12 @@ class AppModel(app: Application) {
             cache = cache,
             attachments = attachments,
             cameraShot = importer.cameraShot,
+            composerPrefs = composerPrefs,
+            formDrafts = formDrafts,
             scope = scope,
             allowLoopbackHttp = BuildConfig.DEBUG,
             openSession = {
-                Session(it, drafts, records, cache, clock, log, scope, attachments).apply {
+                Session(it, drafts, records, cache, clock, log, scope, attachments, composerPrefs).apply {
                     // The process can start, and a code be accepted, with no screen showing.
                     if (!foreground) connection.background()
                     start()

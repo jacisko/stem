@@ -80,6 +80,12 @@ val StemShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp),
 )
 
+/** A chart's bar corners. */
+val ChartBarShape = RoundedCornerShape(3.dp)
+
+/** The colour square beside a series or slice name. */
+val SwatchShape = RoundedCornerShape(2.dp)
+
 val StemTypography = Typography()
 
 @Composable

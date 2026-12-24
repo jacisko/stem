@@ -18,6 +18,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -39,7 +42,8 @@ import java.io.File
  * attachments of [field]. Send goes through [confirmSend], which calls its
  * second argument once the send may go ahead. [onPages] is asked to turn a PDF
  * into page images. [reloadOn] emits when a send may have given text back;
- * [ownTurns] is as in [DraftField.adoptRestored].
+ * [ownTurns] is as in [DraftField.adoptRestored]. [controls] go under the field.
+ * Each change of [focusRequests] focuses the field and opens the keyboard.
  */
 @Composable
 internal fun Composer(
@@ -54,6 +58,8 @@ internal fun Composer(
     ownTurns: Set<String> = emptySet(),
     onPages: (AttachedFile) -> Unit = {},
     preview: (AttachedFile) -> File? = { null },
+    controls: @Composable () -> Unit = {},
+    focusRequests: Int = 0,
 ) {
     var failure by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(field, reloadOn) {
@@ -61,8 +67,16 @@ internal fun Composer(
         withContext(Dispatchers.Main.immediate) { reloadOn.collect { field.adoptRestored(ownTurns) } }
     }
     // Keyed by the draft, so that text put there from outside gets the caret at its end.
-    var value by remember(field.draft.id) {
+    var value by remember(field.draft.id, field.caretToEnd) {
         mutableStateOf(TextFieldValue(field.draft.text, TextRange(field.draft.text.length)))
+    }
+
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(focusRequests) {
+        if (focusRequests == 0) return@LaunchedEffect
+        focus.requestFocus()
+        keyboard?.show()
     }
 
     Column(
@@ -111,7 +125,7 @@ internal fun Composer(
                     unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                     cursorColor = MaterialTheme.colorScheme.primary,
                 ),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).focusRequester(focus),
             )
             if (busy) {
                 RoundIconButton(
@@ -133,5 +147,6 @@ internal fun Composer(
                 )
             }
         }
+        controls()
     }
 }

@@ -27,8 +27,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -49,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
@@ -69,23 +71,30 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import sk.awantech.stem.R
 import sk.awantech.stem.attach.Imported
 import sk.awantech.stem.attach.Importer
 import sk.awantech.stem.core.DraftStore
+import sk.awantech.stem.core.FormDraftStore
 import sk.awantech.stem.core.Session
 import sk.awantech.stem.core.attach.AttachedFile
 import sk.awantech.stem.core.attach.AttachmentLimits
 import sk.awantech.stem.core.attach.bytesToUpload
 import sk.awantech.stem.core.attach.room
 import sk.awantech.stem.core.chat.ActivityLabel
+import sk.awantech.stem.core.mdx.MdxSubmission
+import sk.awantech.stem.core.mdx.activeForm
 import sk.awantech.stem.core.net.ConnectionStatus
 import sk.awantech.stem.core.send.SendStatus
+import sk.awantech.stem.core.wire.ChatMessage
 import sk.awantech.stem.ui.Route
 import sk.awantech.stem.ui.components.EmptyState
 import sk.awantech.stem.ui.components.FloatingBar
@@ -94,6 +103,9 @@ import sk.awantech.stem.ui.components.StemMark
 import sk.awantech.stem.ui.components.animationsEnabled
 import sk.awantech.stem.ui.labelWords
 import sk.awantech.stem.ui.markdown.rememberReplyUriHandler
+import sk.awantech.stem.ui.mdx.LiveFormDrafts
+import sk.awantech.stem.ui.mdx.MdxAnswerBar
+import sk.awantech.stem.ui.mdx.ReplyContext
 import sk.awantech.stem.ui.problemWords
 import sk.awantech.stem.ui.text
 import java.io.File
@@ -118,6 +130,7 @@ fun ChatScreen(
     session: Session,
     route: Route,
     drafts: DraftStore,
+    formDrafts: FormDraftStore,
     importer: Importer,
     shared: StateFlow<List<Uri>>,
     takeShare: (Uri) -> Unit,
@@ -127,7 +140,7 @@ fun ChatScreen(
     // Counted up to replace a new chat that has become a chat with a fresh one.
     var generation by rememberSaveable { mutableIntStateOf(0) }
     key(generation) {
-        ChatContent(session, route, drafts, importer, shared, takeShare, { generation++ }, open, onBack)
+        ChatContent(session, route, drafts, formDrafts, importer, shared, takeShare, { generation++ }, open, onBack)
     }
 }
 
@@ -136,6 +149,7 @@ private fun ChatContent(
     session: Session,
     route: Route,
     drafts: DraftStore,
+    formDrafts: FormDraftStore,
     importer: Importer,
     shared: StateFlow<List<Uri>>,
     takeShare: (Uri) -> Unit,
@@ -193,6 +207,21 @@ private fun ChatContent(
     LaunchedEffect(field, draftKey) { field.moveTo(draftKey) }
     val scope = rememberCoroutineScope()
     val resources = LocalResources.current
+    val liveDrafts = remember(formDrafts) { LiveFormDrafts(formDrafts, scope) }
+    // Typed answers still held are written before the app may be ended, and as the chat closes.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { liveDrafts.flush() }
+    DisposableEffect(liveDrafts) { onDispose { liveDrafts.flush() } }
+    // Remembered, so that rows whose reply has not changed skip recomposing.
+    val sendComponent: (String) -> String? = remember(controller) {
+        { text -> controller.sendComponent(text)?.also { if (it !in started) started = started + it } }
+    }
+    var askFocus by remember { mutableIntStateOf(0) }
+    val ask: (String) -> Unit = remember(field) {
+        { label ->
+            field.prefix(MdxSubmission.askPrefix(label))
+            askFocus++
+        }
+    }
     val context = LocalContext.current
     val importAll: (List<Uri>) -> Unit = { uris ->
         if (uris.isNotEmpty()) {
@@ -254,6 +283,24 @@ private fun ChatContent(
     }
     val activity = showActivity(busy, state.activityLabel, notices)
     val listState = rememberLazyListState()
+    val messages = state.messages
+    // Only replies that name a form are parsed here; the rows parse the rest as they show.
+    val forms by produceState(emptyList<ChatForm>(), threadId, messages) {
+        if (threadId == null) {
+            value = emptyList()
+            return@produceState
+        }
+        val nodes = parsedAll(messages.filter { "<Form" in it.content }.mapTo(mutableSetOf()) { it.content })
+        value = formsInChat(threadId, messages) { nodes[it.content].orEmpty() }
+    }
+    // The forms in chat order, as the newest unsent one is the last of them.
+    val active = activeForm(forms.map { it.form }) { liveDrafts.load(it) }
+    var flashed by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(flashed) {
+        if (flashed == null) return@LaunchedEffect
+        delay(FLASH_MS)
+        flashed = null
+    }
     var parsedReplies by remember { mutableIntStateOf(0) }
     val endIndex = state.messages.size + (if (state.loading) 1 else 0) + (if (activity) 1 else 0)
     FollowEnd(
@@ -290,6 +337,7 @@ private fun ChatContent(
             }
         }
         val uriHandler = rememberReplyUriHandler(open)
+        val latest = latestReplyId(state.messages, busy)
         CompositionLocalProvider(LocalUriHandler provides uriHandler) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
@@ -309,7 +357,19 @@ private fun ChatContent(
                             }
                         }
                     }
-                    items(state.messages, key = { it.id }) { message -> MessageRow(message, state.format) { parsedReplies++ } }
+                    messageRows(state.messages) { message ->
+                        val context = ReplyContext(
+                            threadId,
+                            isLatest = message.id == latest,
+                            busy = busy,
+                            onSend = sendComponent,
+                            formDrafts = liveDrafts,
+                            messageKey = stableMessageId(message),
+                            onAsk = ask,
+                            flashed = flashed,
+                        )
+                        MessageRow(message, context) { parsedReplies++ }
+                    }
                     if (activity) item(key = "activity") { LiveActivity(state.activityLabel) }
                     // What the list scrolls to: a tall last message would otherwise show its top.
                     item(key = "end") { Spacer(Modifier.height(1.dp)) }
@@ -344,6 +404,12 @@ private fun ChatContent(
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             )
         }
+        MdxAnswerBar(active, liveDrafts, busy, sendComponent) {
+            val form = active ?: return@MdxAnswerBar
+            val row = forms.firstOrNull { it.form == form }?.row ?: return@MdxAnswerBar
+            scope.launch { listState.animateScrollToItem(row + if (state.loading) 1 else 0) }
+            flashed = form.draftKey
+        }
         Composer(
             field = field,
             busy = busy,
@@ -376,6 +442,8 @@ private fun ChatContent(
             ownTurns = ownTurns,
             onPages = { pdf -> scope.launch { pagesInto(field, importer, pdf, resources) } },
             preview = importer::copyOf,
+            controls = { ComposerControls(session.composer, busy, state.format, controller::setFormat) },
+            focusRequests = askFocus,
         )
     }
     meteredAsk?.let { ask ->
@@ -397,6 +465,9 @@ private fun ChatContent(
         )
     }
 }
+
+/** How long the answer bar's reveal outlines its form. */
+private const val FLASH_MS = 1200L
 
 /** A send waiting for the user to agree to upload [bytes] on a metered network. */
 private class MeteredAsk(val bytes: Long, val proceed: () -> Unit)
@@ -572,4 +643,14 @@ private fun ErrorBanner(text: String, dismiss: () -> Unit) {
             colors = ButtonDefaults.textButtonColors(contentColor = colors.onErrorContainer),
         ) { Text(stringResource(R.string.chat_error_dismiss)) }
     }
+}
+
+/**
+ * The rows of [messages], each under its [rowKeys] key. The keys come from the same list as the rows:
+ * the list re-reads its content when the messages change, before the screen around it is composed
+ * again, so keys worked out outside it may belong to an older list.
+ */
+internal fun LazyListScope.messageRows(messages: List<ChatMessage>, row: @Composable (ChatMessage) -> Unit) {
+    val keys = rowKeys(messages)
+    itemsIndexed(messages, key = { i, _ -> keys[i] }) { _, message -> row(message) }
 }

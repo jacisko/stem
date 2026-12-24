@@ -14,6 +14,7 @@ import sk.awantech.stem.core.attach.sweep
 import sk.awantech.stem.core.chat.ApprovalStore
 import sk.awantech.stem.core.chat.ChatController
 import sk.awantech.stem.core.chat.ChatListStore
+import sk.awantech.stem.core.compose.ComposerSettings
 import sk.awantech.stem.core.net.Connection
 import sk.awantech.stem.core.net.StemClient
 import sk.awantech.stem.core.net.StemFailure
@@ -40,6 +41,7 @@ class Session(
     scope: CoroutineScope,
     /** The copies of attached files; without them a send with files is refused. */
     attachments: AttachmentFiles? = null,
+    composerPrefs: ComposerPrefsStore = NoComposerPrefs,
 ) {
     // Every part runs under this job, so that closing the session stops all of them.
     private val job = SupervisorJob(scope.coroutineContext[Job])
@@ -69,6 +71,8 @@ class Session(
 
     private val _settings = MutableStateFlow<ServerSettings?>(null)
     val settings: StateFlow<ServerSettings?> = _settings.asStateFlow()
+
+    val composer = ComposerSettings(client, composerPrefs, settings, own)
 
     /** Messages sent while a reply runs can wait on the server instead of the composer refusing them. */
     val chatQueue: Boolean get() = Channels.CHATS_ENQUEUE in channels.value
@@ -103,6 +107,7 @@ class Session(
         threadId, folderId, client, connection, sends, chats, own,
         // Until the channels are known the queue is asked for anyway, as the iOS app does.
         queueAvailable = { chatQueue || channels.value.isEmpty() },
+        turnSettings = { composer.turn(it) },
     )
 
     private suspend fun refreshShared() {
@@ -115,6 +120,8 @@ class Session(
             _settings.value = client.call(Channels.SETTINGS_GET, emptyList(), ServerSettings.serializer())
         } catch (_: StemFailure) {
             // The last settings stay.
+            return
         }
+        composer.refreshModels()
     }
 }

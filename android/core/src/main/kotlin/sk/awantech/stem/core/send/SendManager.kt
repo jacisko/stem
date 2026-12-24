@@ -22,6 +22,8 @@ import sk.awantech.stem.core.attach.bytesToUpload
 import sk.awantech.stem.core.attach.names
 import sk.awantech.stem.core.attach.uploadFiles
 import sk.awantech.stem.core.chat.Draft
+import sk.awantech.stem.core.compose.DEFAULT_CHAT_FORMAT
+import sk.awantech.stem.core.compose.TurnSettings
 import sk.awantech.stem.core.net.Connection
 import sk.awantech.stem.core.net.ConnectionStatus
 import sk.awantech.stem.core.net.Problem
@@ -34,9 +36,6 @@ import sk.awantech.stem.core.wire.StartTurnInput
 import sk.awantech.stem.core.wire.StartTurnResult
 import sk.awantech.stem.core.wire.StemJson
 import java.util.UUID
-
-/** The format a chat started on the phone runs in, until MDX components can be shown. */
-const val NEW_CHAT_FORMAT = "md"
 
 /** What the screens see of one send. */
 sealed interface SendStatus {
@@ -77,6 +76,8 @@ sealed interface SendStatus {
         val reason: AskReason,
         override val replaces: String? = null,
         override val files: List<String> = emptyList(),
+        /** Whether Edit puts the text back into its field. */
+        val restoreOnRefuse: Boolean = true,
     ) : SendStatus
 
     data class Accepted(
@@ -95,6 +96,8 @@ sealed interface SendStatus {
         val problem: Problem,
         override val replaces: String? = null,
         override val files: List<String> = emptyList(),
+        /** Whether the text went back into its field. */
+        val restoreOnRefuse: Boolean = true,
     ) : SendStatus
 }
 
@@ -167,14 +170,30 @@ class SendManager(
     }
 
     /** Returns the turn id; the outcome arrives through [sends]. */
-    fun send(draftKey: String, draft: Draft, threadId: String?, folderId: String?, knownThreadIds: List<String>?): String {
+    fun send(
+        draftKey: String,
+        draft: Draft,
+        threadId: String?,
+        folderId: String?,
+        knownThreadIds: List<String>?,
+        settings: TurnSettings = TurnSettings.NONE,
+        restoreOnRefuse: Boolean = true,
+    ): String {
         val turnId = newTurnId()
         val newChat = threadId == null
         val record = SendRecord(
             turnId = turnId,
-            // Model and effort are left out so that the server uses its own; the
-            // format counts only on the turn that makes the chat.
-            input = StartTurnInput(draft.text, threadId, turnId, format = if (newChat) NEW_CHAT_FORMAT else null),
+            // Kept in the record, so that a resend asks for the same turn.
+            input = StartTurnInput(
+                draft.text,
+                threadId,
+                turnId,
+                model = settings.model,
+                effort = settings.effort,
+                serviceTier = settings.serviceTier,
+                // The format counts only on the turn that makes the chat.
+                format = if (newChat) settings.format ?: DEFAULT_CHAT_FORMAT else null,
+            ),
             draftKey = draftKey,
             draftId = draft.id,
             folderId = folderId.takeIf { newChat },
@@ -182,6 +201,7 @@ class SendManager(
             knownThreadIds = knownThreadIds.takeIf { newChat },
             serverUrl = client.creds.serverUrl,
             entries = draft.files,
+            restoreOnRefuse = restoreOnRefuse,
         )
         // Record first: if the app ends between the two writes, the record names the draft to delete.
         records.save(record)
@@ -222,11 +242,11 @@ class SendManager(
     fun pendingBytes(turnId: String): Long =
         record(turnId)?.let { bytesToUpload(it.entries, it.uploads, clock.nowMs()) } ?: 0
 
-    /** Puts the text back into the field. */
+    /** Puts the text back into the field, unless the send keeps nothing there. */
     fun edit(turnId: String) {
         jobs.remove(turnId)?.cancel()
         val record = record(turnId) ?: return
-        drafts.restore(record)
+        if (record.restoreOnRefuse) drafts.restore(record)
         records.delete(turnId)
         afterSettle()
         unpublish(turnId)
@@ -565,10 +585,19 @@ class SendManager(
 
         private fun refuse(problem: Problem) {
             // Draft first: if the app ends between the two writes, the marked draft wins.
-            drafts.restore(record)
+            if (record.restoreOnRefuse) drafts.restore(record)
             records.delete(record.turnId)
             afterSettle()
-            publish(SendStatus.Refused(record.turnId, text, record.input.threadId, problem, files = files))
+            publish(
+                SendStatus.Refused(
+                    record.turnId,
+                    text,
+                    record.input.threadId,
+                    problem,
+                    files = files,
+                    restoreOnRefuse = record.restoreOnRefuse,
+                ),
+            )
             note("send.refused", record)
         }
     }
@@ -604,6 +633,7 @@ class SendManager(
             threadId,
             r.reason ?: AskReason.Interrupted,
             files = r.entries.names(),
+            restoreOnRefuse = r.restoreOnRefuse,
         )
 
     private fun record(turnId: String): SendRecord? = records.all().firstOrNull { it.turnId == turnId }

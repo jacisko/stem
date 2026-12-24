@@ -1,6 +1,8 @@
 package sk.awantech.stem.core
 
 import sk.awantech.stem.core.chat.Draft
+import sk.awantech.stem.core.compose.ComposerChoices
+import sk.awantech.stem.core.mdx.FormDraft
 import sk.awantech.stem.core.send.SendRecord
 import sk.awantech.stem.core.wire.ChatListResult
 import sk.awantech.stem.core.wire.Credentials
@@ -12,6 +14,30 @@ import java.io.File
 interface CredentialStore {
     fun load(): Credentials?
     fun save(c: Credentials)
+    fun clear()
+}
+
+/** What the composer's controls are set to. */
+interface ComposerPrefsStore {
+    fun load(): ComposerChoices?
+    fun save(c: ComposerChoices)
+    fun clear()
+}
+
+/** Keeps nothing, for a caller with nowhere to save the choices. */
+object NoComposerPrefs : ComposerPrefsStore {
+    override fun load(): ComposerChoices? = null
+    override fun save(c: ComposerChoices) = Unit
+    override fun clear() = Unit
+}
+
+/** What has been picked and typed into the forms of replies, one draft per form. */
+interface FormDraftStore {
+    fun load(key: String): FormDraft?
+
+    /** Nothing is kept for an empty key. */
+    fun save(key: String, draft: FormDraft)
+
     fun clear()
 }
 

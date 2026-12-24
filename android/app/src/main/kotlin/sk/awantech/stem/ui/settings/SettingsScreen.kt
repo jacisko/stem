@@ -149,6 +149,17 @@ fun SettingsScreen(app: AppModel, session: Session) {
                 modifier = Modifier.clickable(role = Role.Button) { showLicences = true },
                 leading = { RowIcon(R.drawable.ic_scale) },
             )
+            if (BuildConfig.DEBUG) {
+                RowDivider()
+                SettingsRow(
+                    stringResource(R.string.mdx_gallery),
+                    // The gallery is built into debug builds only, so it is named, not linked.
+                    modifier = Modifier.clickable(role = Role.Button) {
+                        context.startActivity(Intent().setClassName(context, "sk.awantech.stem.ui.mdx.MdxGalleryActivity"))
+                    },
+                    leading = { RowIcon(R.drawable.ic_sparkles) },
+                )
+            }
         }
     }
 
@@ -217,11 +228,14 @@ private fun RowDivider() {
     HorizontalDivider(thickness = 0.5.dp, color = LocalStemColors.current.hair)
 }
 
+/** The licence texts of the bundled libraries, shown one after another. */
+internal val LICENCES = listOf(R.raw.lucide_license, R.raw.vico_license)
+
 @Composable
 private fun LicencesDialog(onDismiss: () -> Unit) {
     val resources = LocalResources.current
     val licenceText = remember {
-        unwrapLines(resources.openRawResource(R.raw.lucide_license).bufferedReader().use { it.readText() })
+        LICENCES.joinToString("\n\n") { id -> unwrapLines(resources.openRawResource(id).bufferedReader().use { it.readText() }) }
     }
     AlertDialog(
         onDismissRequest = onDismiss,

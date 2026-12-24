@@ -36,6 +36,11 @@ data class SendRecord(
     val uploads: Map<String, Upload> = emptyMap(),
     /** When the start request of a send with files went out; null before that. */
     val postedAtMs: Long? = null,
+    /**
+     * Whether a refusal, Edit or a lost pairing puts the text back into its field.
+     * False for a send from a component of a reply, whose text is dropped instead.
+     */
+    val restoreOnRefuse: Boolean = true,
 ) {
     enum class State { Sending, AskUser }
 

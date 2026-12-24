@@ -13,6 +13,8 @@ import org.junit.rules.TemporaryFolder
 import sk.awantech.stem.core.EventLog
 import sk.awantech.stem.core.attach.AttachedFile
 import sk.awantech.stem.core.chat.Draft
+import sk.awantech.stem.core.compose.ComposerChoices
+import sk.awantech.stem.core.mdx.FormDraft
 import sk.awantech.stem.core.send.SendRecord
 import sk.awantech.stem.core.wire.ChatListResult
 import sk.awantech.stem.core.wire.ChatSummary
@@ -242,6 +244,96 @@ class FileStorageTest {
         assertNull(cache.load("other"))
         cache.clear()
         assertNull(cache.load("phone"))
+    }
+
+    @Test
+    fun composerPrefsRoundTrip() {
+        val file = File(temp.root, "composer.json")
+        val prefs = FileComposerPrefs(file, log)
+        assertNull(prefs.load())
+        val choices = ComposerChoices(model = "gpt-5", effort = "high", fast = true)
+        prefs.save(choices)
+        assertEquals(choices, FileComposerPrefs(file, log).load())
+        prefs.save(ComposerChoices())
+        assertEquals(ComposerChoices(), prefs.load())
+        prefs.clear()
+        assertNull(prefs.load())
+        assertEquals(emptyList<String>(), names(temp.root))
+    }
+
+    @Test
+    fun composerPrefsThatCannotBeWrittenAreNotedNotThrown() {
+        // A file where the folder should be.
+        val blocked = temp.newFile("blocked")
+        FileComposerPrefs(File(blocked, "composer.json"), log).save(ComposerChoices(model = "gpt-5"))
+        assertEquals(listOf("storage.write_failed"), events)
+    }
+
+    private fun answers(text: String) = FormDraft(values = mapOf("name" to listOf(text)))
+
+    @Test
+    fun formDraftRoundTrip() {
+        val file = File(temp.root, "form-drafts.json")
+        val store = FileFormDrafts(file, log)
+        assertNull(store.load("k"))
+        val draft = FormDraft(
+            values = mapOf("colors" to listOf("red", FormDraft.OTHER), "name" to listOf("Ann")),
+            others = mapOf("colors" to "teal"),
+            sent = true,
+        )
+        store.save("k", draft)
+        assertEquals(draft, store.load("k"))
+        assertEquals(draft, FileFormDrafts(file, log).load("k"))
+        store.clear()
+        assertNull(store.load("k"))
+        assertNull(FileFormDrafts(file, log).load("k"))
+        assertEquals(emptyList<String>(), names(temp.root))
+    }
+
+    @Test
+    fun formDraftsKeepNewest200() {
+        val file = File(temp.root, "form-drafts.json")
+        val store = FileFormDrafts(file, log)
+        repeat(200) { store.save("k$it", answers("$it")) }
+        // Saved again, the oldest becomes the newest, so the next oldest makes room.
+        store.save("k0", answers("again"))
+        store.save("k200", answers("200"))
+        for (read in listOf(store, FileFormDrafts(file, log))) {
+            assertNull(read.load("k1"))
+            assertEquals(answers("again"), read.load("k0"))
+            assertEquals(answers("2"), read.load("k2"))
+            assertEquals(answers("200"), read.load("k200"))
+        }
+    }
+
+    @Test
+    fun emptyKeyNotSaved() {
+        val file = File(temp.root, "form-drafts.json")
+        val store = FileFormDrafts(file, log)
+        store.save("", answers("Ann"))
+        assertNull(store.load(""))
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun formDraftsThatCannotBeWrittenAreNotedNotThrown() {
+        // A file where the folder should be.
+        val blocked = temp.newFile("blocked")
+        val store = FileFormDrafts(File(blocked, "form-drafts.json"), log)
+        store.save("k", answers("Ann"))
+        assertEquals(listOf("storage.write_failed"), events)
+        assertEquals(answers("Ann"), store.load("k"))
+    }
+
+    @Test
+    fun clearingFormDraftsRemovesBrokenCopies() {
+        val file = File(temp.root, "form-drafts.json")
+        file.writeText("not json")
+        val store = FileFormDrafts(file, log)
+        assertNull(store.load("k"))
+        val other = temp.newFile("composer.json")
+        store.clear()
+        assertEquals(listOf(other.name), names(temp.root))
     }
 
     @Test

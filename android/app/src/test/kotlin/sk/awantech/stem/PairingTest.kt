@@ -32,6 +32,8 @@ import sk.awantech.stem.core.attach.AttachedFile
 import sk.awantech.stem.core.attach.AttachmentLimits
 import sk.awantech.stem.core.attach.sweep
 import sk.awantech.stem.core.chat.Draft
+import sk.awantech.stem.core.compose.ComposerChoices
+import sk.awantech.stem.core.mdx.FormDraft
 import sk.awantech.stem.core.net.Problem
 import sk.awantech.stem.core.send.SendRecord
 import sk.awantech.stem.core.send.SendStatus
@@ -41,6 +43,8 @@ import sk.awantech.stem.core.wire.InboxState
 import sk.awantech.stem.core.wire.StartTurnInput
 import sk.awantech.stem.storage.FileAttachmentStore
 import sk.awantech.stem.storage.FileChatListCache
+import sk.awantech.stem.storage.FileComposerPrefs
+import sk.awantech.stem.storage.FileFormDrafts
 import sk.awantech.stem.storage.FileDraftStore
 import sk.awantech.stem.storage.FileSendRecordStore
 import java.io.File
@@ -126,6 +130,8 @@ class PairingTest {
     private lateinit var cache: FileChatListCache
     private lateinit var attachments: FileAttachmentStore
     private lateinit var cameraShot: File
+    private lateinit var composerPrefs: FileComposerPrefs
+    private lateinit var formDrafts: FileFormDrafts
     private var forgotten = 0
 
     @Before
@@ -135,6 +141,8 @@ class PairingTest {
         cache = FileChatListCache(folder.newFolder("cache"))
         attachments = FileAttachmentStore(folder.newFolder("attachments"))
         cameraShot = File(folder.newFolder("camera"), "pending.jpg")
+        composerPrefs = FileComposerPrefs(File(folder.newFolder("composer"), "composer.json"))
+        formDrafts = FileFormDrafts(File(folder.newFolder("forms"), "form-drafts.json"))
     }
 
     @After
@@ -146,9 +154,11 @@ class PairingTest {
     }
 
     private fun pairing() = Pairing(
-        credentials, drafts, records, cache, attachments, cameraShot, scope,
+        credentials, drafts, records, cache, attachments, cameraShot, composerPrefs, formDrafts, scope,
         allowLoopbackHttp = true,
-        openSession = { Session(it, drafts, records, cache, TestClock, NoLog, scope).apply { start() } },
+        openSession = {
+            Session(it, drafts, records, cache, TestClock, NoLog, scope, composerPrefs = composerPrefs).apply { start() }
+        },
         onForgotten = { forgotten++ },
     )
 
@@ -318,6 +328,27 @@ class PairingTest {
     }
 
     @Test
+    fun lostPairingDropsComponentText() = onThread {
+        records.save(
+            record(serverUrl = a.url).copy(
+                input = StartTurnInput("Yes", "thread-1", "turn-1"),
+                draftKey = "component:thread-1",
+                restoreOnRefuse = false,
+            ),
+        )
+        drafts.save("thread-1", Draft("draft-2", "typed later"))
+        val pairing = pairing()
+
+        assertNull(pairing.connect(b.url, "good-code"))
+
+        assertNull(drafts.load("component:thread-1"))
+        assertEquals(Draft("draft-2", "typed later"), drafts.load("thread-1"))
+        assertTrue(records.all().isEmpty())
+        delay(200)
+        assertTrue(!b.seen("backend:startTurn"))
+    }
+
+    @Test
     fun aServerThatCannotBeReachedIsReportedAsSuch() = onThread {
         val gone = PairServer("gone")
         val url = gone.url
@@ -364,6 +395,58 @@ class PairingTest {
         pairing.unpair()
 
         assertTrue(!cameraShot.exists())
+    }
+
+    @Test
+    fun unpairClearsComposerPrefs() = onThread {
+        val pairing = pairing()
+        pairing.connect(a.url, "good-code")
+        composerPrefs.save(ComposerChoices(model = "model-a", fast = true))
+
+        pairing.unpair()
+
+        assertNull(composerPrefs.load())
+    }
+
+    @Test
+    fun serverSwitchClearsComposerPrefs() = onThread {
+        val pairing = pairing()
+        pairing.connect(a.url, "good-code")
+        val choices = ComposerChoices(model = "model-a", fast = true)
+        composerPrefs.save(choices)
+        credentials.failSave = true
+
+        assertEquals(Problem.PairingNotSaved, pairing.connect(b.url, "good-code"))
+
+        assertEquals(choices, composerPrefs.load())
+
+        credentials.failSave = false
+        assertNull(pairing.connect(b.url, "good-code"))
+
+        assertNull(composerPrefs.load())
+    }
+
+    @Test
+    fun formDraftsClearedOnUnpairAndSwitch() = onThread {
+        val pairing = pairing()
+        pairing.connect(a.url, "good-code")
+        val draft = FormDraft(values = mapOf("name" to listOf("Ann")), sent = true)
+        formDrafts.save("k", draft)
+        credentials.failSave = true
+
+        assertEquals(Problem.PairingNotSaved, pairing.connect(b.url, "good-code"))
+
+        assertEquals(draft, formDrafts.load("k"))
+
+        credentials.failSave = false
+        assertNull(pairing.connect(b.url, "good-code"))
+
+        assertNull(formDrafts.load("k"))
+
+        formDrafts.save("k", draft)
+        pairing.unpair()
+
+        assertNull(formDrafts.load("k"))
     }
 
     @Test

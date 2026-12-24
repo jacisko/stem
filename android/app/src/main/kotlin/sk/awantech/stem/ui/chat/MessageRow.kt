@@ -47,7 +47,8 @@ import sk.awantech.stem.core.wire.ChatMessage
 import sk.awantech.stem.core.wire.SourceRef
 import sk.awantech.stem.ui.activityWords
 import sk.awantech.stem.ui.components.RoundIconButton
-import sk.awantech.stem.ui.markdown.MarkdownView
+import sk.awantech.stem.ui.mdx.ReplyContext
+import sk.awantech.stem.ui.mdx.ReplyView
 import sk.awantech.stem.ui.noticeWords
 import sk.awantech.stem.ui.text
 import java.net.URI
@@ -57,11 +58,11 @@ internal fun copyText(context: Context, text: String) {
 }
 
 /**
- * One message of the transcript; [format] is the chat's, "md" or "mdx".
- * [onParsed] runs when a reply's blocks are ready and its height may change.
+ * One message of the transcript; [context] is what a reply's components need of its chat.
+ * [onParsed] runs when a reply is parsed and its height may change.
  */
 @Composable
-internal fun MessageRow(message: ChatMessage, format: String?, onParsed: () -> Unit) {
+internal fun MessageRow(message: ChatMessage, context: ReplyContext, onParsed: () -> Unit) {
     when (message.role) {
         "user" -> UserMessage(message)
         "system" -> Row(
@@ -80,7 +81,7 @@ internal fun MessageRow(message: ChatMessage, format: String?, onParsed: () -> U
                 color = color,
             )
         }
-        else -> AssistantMessage(message, format, onParsed)
+        else -> AssistantMessage(message, context, onParsed)
     }
 }
 
@@ -145,15 +146,15 @@ private fun UserMessage(message: ChatMessage) {
 }
 
 @Composable
-private fun AssistantMessage(message: ChatMessage, format: String?, onParsed: () -> Unit) {
+private fun AssistantMessage(message: ChatMessage, reply: ReplyContext, onParsed: () -> Unit) {
     val context = LocalContext.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         message.activity?.takeIf { it.isNotEmpty() }?.let { ActivityList(it) }
         if (message.content.isNotEmpty()) {
-            val blocks = replyBlocks(message.content, format, onParsed)
-            // As written until the blocks are ready.
+            val nodes = replyNodes(message.content, onParsed)
+            // As written until the nodes are ready.
             SelectionContainer {
-                if (blocks == null) Text(message.content, style = MaterialTheme.typography.bodyLarge) else MarkdownView(blocks)
+                if (nodes == null) Text(message.content, style = MaterialTheme.typography.bodyLarge) else ReplyView(nodes, reply)
             }
         }
         message.images.orEmpty().forEach {

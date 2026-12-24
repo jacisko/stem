@@ -26,8 +26,10 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import sk.awantech.stem.core.SendRecordStore
 import sk.awantech.stem.core.Session
 import sk.awantech.stem.core.attach.AttachedFile
+import sk.awantech.stem.core.compose.TurnSettings
 import sk.awantech.stem.core.fake.FakeClock
 import sk.awantech.stem.core.fake.FakeStemServer
 import sk.awantech.stem.core.fake.MemoryAttachmentFiles
@@ -47,8 +49,20 @@ import sk.awantech.stem.core.wire.ChatMessage
 import sk.awantech.stem.core.wire.StartTurnInput
 import sk.awantech.stem.core.wire.StartTurnResult
 import sk.awantech.stem.core.wire.StemJson
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
+
+/** Records kept in memory, whose writes can be made to fail as a full disk would. */
+private class FlakyRecords(private val inner: MemorySendRecordStore = MemorySendRecordStore()) :
+    SendRecordStore by inner {
+    var failSaves = false
+
+    override fun save(r: SendRecord) {
+        if (failSaves) throw IOException("disk full")
+        inner.save(r)
+    }
+}
 
 class ChatControllerTest {
     @get:Rule val folder = TemporaryFolder()
@@ -60,7 +74,8 @@ class ChatControllerTest {
         handle(Channels.BACKEND_INTERRUPT_TURN) { JsonNull }
         handle(Channels.SETTINGS_GET) { StemJson.json.parseToJsonElement("""{"webSearch":{"main":true}}""") }
     }
-    private val records = MemorySendRecordStore()
+    private val records = FlakyRecords()
+    private val drafts = MemoryDraftStore()
     private lateinit var session: Session
     private lateinit var scope: CoroutineScope
 
@@ -70,7 +85,7 @@ class ChatControllerTest {
         scope = CoroutineScope(coroutineContext + SupervisorJob())
         session = Session(
             server.creds,
-            MemoryDraftStore(),
+            drafts,
             records,
             MemoryChatListCache(),
             FakeClock(1_000_000),
@@ -176,19 +191,79 @@ class ChatControllerTest {
         assertTrue(chat.busy.value)
     }
 
-    @Test fun newChatAdoptsThreadAndSendsMd() = test {
+    @Test fun newChatAdoptsThreadAndSendsMdx() = test {
         val chat = session.chat(null, null)
         chat.open()
         val turn = chat.send(NEW, Draft("d1", "hello"))
         assertNotNull(turn)
         val state = chat.state.first { it.threadId != null && it.pendingTurnId == null }
         assertEquals("thread-1", state.threadId)
-        assertEquals("md", state.format)
+        assertEquals("mdx", state.format)
         assertFalse(state.isPrivate)
         val input = startTurns().single()
-        assertEquals("md", input.format)
+        assertEquals("mdx", input.format)
         assertNull(input.threadId)
         assertEquals(turn, input.turnId)
+    }
+
+    @Test fun chatTakesFormatOfItsFirstSend() = test {
+        val chat = ChatController(
+            null, null, session.client, session.connection, session.sends, session.chats, scope,
+        ) { TurnSettings(model = null, effort = null, serviceTier = null, format = "md") }
+        chat.open()
+        chat.send(NEW, Draft("d1", "hello"))
+        val state = chat.state.first { it.threadId != null && it.pendingTurnId == null }
+        assertEquals("md", state.format)
+        assertEquals("md", startTurns().single().format)
+    }
+
+    @Test fun setFormatShownThenRolledBackOnFailure() = test {
+        val chat = session.chat(null, null)
+        chat.open()
+        chat.send(NEW, Draft("d1", "hello"))
+        chat.state.first { it.threadId != null && it.pendingTurnId == null }
+        // The server has no handler for the call yet, so it fails.
+        chat.setFormat("md")
+        assertEquals("md", chat.state.value.format)
+        val failed = chat.state.first { it.error != null }
+        assertEquals("mdx", failed.format)
+
+        chat.dismissError()
+        server.handle(Channels.CHATS_SET_FORMAT) { server.chatList() }
+        chat.setFormat("md")
+        awaitRpc(Channels.CHATS_SET_FORMAT, 2)
+        assertEquals(
+            JsonArray(listOf(JsonPrimitive("thread-1"), JsonPrimitive("md"))),
+            server.rpcs.last { it.channel == Channels.CHATS_SET_FORMAT }.args,
+        )
+        settledRpcs(Channels.CHATS_SET_FORMAT)
+        assertEquals("md", chat.state.value.format)
+        assertNull(chat.state.value.error)
+    }
+
+    @Test fun sendPassesTurnSettings() = test {
+        val askedForNewChat = mutableListOf<Boolean>()
+        fun controller(threadId: String?) = ChatController(
+            threadId, null, session.client, session.connection, session.sends, session.chats, scope,
+        ) {
+            askedForNewChat.add(it)
+            TurnSettings("model-x", "high", "priority")
+        }
+        controller(null).send(NEW, Draft("d1", "hello"))
+        controller(THREAD).send("chat:$THREAD", Draft("d2", "again"))
+        awaitRpc(Channels.BACKEND_START_TURN, 2)
+        assertEquals(listOf(true, false), askedForNewChat)
+        startTurns().forEach {
+            assertEquals(listOf("model-x", "high", "priority"), listOf(it.model, it.effort, it.serviceTier))
+        }
+    }
+
+    @Test fun sessionChatSendsTheComposerChoices() = test {
+        session.composer.setEffort("high")
+        val chat = opened()
+        chat.send("chat:$THREAD", Draft("d1", "hello"))
+        awaitRpc(Channels.BACKEND_START_TURN)
+        assertEquals("high", startTurns().single().effort)
     }
 
     @Test fun existingChatSendsNoFormat() = test {
@@ -208,6 +283,77 @@ class ChatControllerTest {
         assertNull(chat.send("chat:$THREAD", Draft("d1", "hello")))
         delay(200)
         assertEquals(0, rpcs(Channels.BACKEND_START_TURN))
+    }
+
+    @Test fun sendComponentLeavesTypedDraft() = test {
+        val chat = opened()
+        val file = AttachedFile("f1", "a.pdf", "application/pdf", 10)
+        val typed = Draft("typed", "half a thought", files = listOf(file))
+        drafts.save("chat:$THREAD", typed)
+        val turn = chat.sendComponent("Yes")
+        assertNotNull(turn)
+        assertEquals("Yes", chat.state.value.messages.single { it.id == "local-$turn" }.content)
+        session.sends.sends.map { l -> l.firstOrNull { it.turnId == turn } }.filterIsInstance<SendStatus.Accepted>().first()
+        assertEquals(typed, drafts.load("chat:$THREAD"))
+        assertNull(drafts.load("component:$THREAD"))
+        val input = startTurns().single()
+        assertEquals("Yes", input.input)
+        assertEquals(THREAD, input.threadId)
+        assertEquals(turn, input.turnId)
+    }
+
+    @Test fun sendComponentNullWhileBusy() = test {
+        val chat = opened()
+        delta("turn-x", "Working", 0)
+        chat.busy.first { it }
+        assertNull(chat.sendComponent("Yes"))
+        delay(200)
+        assertEquals(0, rpcs(Channels.BACKEND_START_TURN))
+    }
+
+    @Test fun sendComponentNullOnRecordWriteFailure() = test {
+        val chat = opened()
+        records.failSaves = true
+        assertNull(chat.sendComponent("Yes"))
+        delay(200)
+        assertEquals(0, rpcs(Channels.BACKEND_START_TURN))
+        assertTrue(session.sends.sends.value.isEmpty())
+        assertFalse(chat.busy.value)
+        assertTrue(chat.state.value.messages.none { it.content == "Yes" })
+    }
+
+    @Test fun secondReplyTapResendsWaitingSend() = test {
+        // No server answers the first tap, and it is stopped: it waits for the user.
+        server.startMode = StartMode.Status(502, "Bad gateway")
+        val chat = opened()
+        val first = chat.sendComponent("Yes")!!
+        awaitRpc(Channels.BACKEND_START_TURN)
+        chat.stop()
+        session.sends.sends.map { l -> l.firstOrNull { it.turnId == first } }.filterIsInstance<SendStatus.AskUser>().first()
+        chat.busy.first { !it }
+        server.startMode = StartMode.Normal
+        val again = chat.sendComponent("Yes")
+        assertEquals(first, again)
+        session.sends.sends.map { l -> l.firstOrNull { it.turnId == first } }.filterIsInstance<SendStatus.Accepted>().first()
+        assertEquals(listOf(first), startTurns().map { it.turnId }.distinct())
+        assertEquals(1, server.turnsStarted(first))
+        assertTrue(session.sends.sends.value.none { it is SendStatus.AskUser })
+    }
+
+    @Test fun componentSendCarriesTurnSettings() = test {
+        val askedForNewChat = mutableListOf<Boolean>()
+        val chat = ChatController(
+            THREAD, null, session.client, session.connection, session.sends, session.chats, scope,
+        ) {
+            askedForNewChat.add(it)
+            TurnSettings("model-x", "high", "priority")
+        }
+        chat.sendComponent("Yes")
+        awaitRpc(Channels.BACKEND_START_TURN)
+        assertEquals(listOf(false), askedForNewChat)
+        val input = startTurns().single()
+        assertEquals(listOf("model-x", "high", "priority"), listOf(input.model, input.effort, input.serviceTier))
+        assertNull(input.format)
     }
 
     @Test fun filesOnlyDraftIsSent() = test {
@@ -396,7 +542,7 @@ class ChatControllerTest {
         val (_, again) = resentUnderNewId(chat, NEW)
         val state = withTimeout(5_000) { chat.state.first { it.threadId != null } }
         assertEquals("thread-1", state.threadId)
-        assertEquals("md", state.format)
+        assertEquals("mdx", state.format)
         assertTrue(state.messages.any { it.id == "local-$again" })
         server.finishTurn(again, "Hi there")
         withTimeout(5_000) { chat.state.first { s -> s.messages.any { it.content == "Hi there" } } }
