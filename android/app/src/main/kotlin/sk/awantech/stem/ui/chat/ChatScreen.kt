@@ -451,6 +451,8 @@ private fun ChatContent(
             preview = importer::copyOf,
             controls = { ComposerControls(session.composer, busy, state.format, controller::setFormat) },
             focusRequests = askFocus,
+            hasThread = threadId != null,
+            notes = session.notes,
         )
     }
     meteredAsk?.let { ask ->

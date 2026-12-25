@@ -369,3 +369,7 @@ data class Credentials(
     // The default data class text would put the token into any log or crash report.
     override fun toString(): String = "Credentials(serverUrl=$serverUrl, deviceId=$deviceId)"
 }
+
+/** The answer to `memory:addNote`; [reason] says why a note was not saved. */
+@Serializable
+data class MemoryNoteResult(val saved: Boolean, val reason: String? = null)

@@ -11,12 +11,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import sk.awantech.stem.core.attach.AttachedFile
 import sk.awantech.stem.core.chat.Draft
+import sk.awantech.stem.core.compose.NoteResult
 import sk.awantech.stem.core.fake.FakeClock
 import sk.awantech.stem.core.fake.FakeStemServer
 import sk.awantech.stem.core.fake.MemoryAttachmentFiles
@@ -26,6 +30,7 @@ import sk.awantech.stem.core.fake.MemoryEventLog
 import sk.awantech.stem.core.fake.MemorySendRecordStore
 import sk.awantech.stem.core.fake.StartMode
 import sk.awantech.stem.core.net.ConnectionStatus
+import sk.awantech.stem.core.net.Problem
 import sk.awantech.stem.core.send.SendRecord
 import sk.awantech.stem.core.send.SendStatus
 import sk.awantech.stem.core.wire.Channels
@@ -39,13 +44,14 @@ class SessionTest {
     private val server = FakeStemServer()
     private val records = MemorySendRecordStore()
     private val clock = FakeClock(1_000_000)
+    private val log = MemoryEventLog()
 
     @After fun closeServer() = server.close()
 
     private fun test(attachments: AttachmentFiles? = null, block: suspend (Session) -> Unit) = runBlocking {
         val scope = CoroutineScope(coroutineContext + SupervisorJob())
         val session = Session(
-            server.creds, MemoryDraftStore(), records, MemoryChatListCache(), clock, MemoryEventLog(), scope, attachments,
+            server.creds, MemoryDraftStore(), records, MemoryChatListCache(), clock, log, scope, attachments,
         )
         try {
             withTimeout(20_000) { block(session) }
@@ -182,5 +188,41 @@ class SessionTest {
         session.connection.foreground()
         session.sends.sends.first { it.singleOrNull() is SendStatus.Accepted }
         assertEquals(1, server.turnsStarted("turn-1"))
+    }
+
+    private fun answerNotes(json: String) =
+        server.handle(Channels.MEMORY_ADD_NOTE) { StemJson.json.parseToJsonElement(json) }
+
+    @Test fun addNoteSendsText() {
+        answerNotes("""{"saved":true,"factId":7}""")
+        test { session ->
+            session.addNote("buy milk", emptyList())
+            val call = server.rpcs.single { it.channel == Channels.MEMORY_ADD_NOTE }
+            assertEquals(JsonArray(listOf(JsonPrimitive("buy milk"))), call.args)
+            val entry = log.entries.single { it.event == "note.add" }
+            assertEquals(emptyMap<String, String>(), entry.ids)
+            assertEquals(mapOf("pictures" to 0L), entry.numbers)
+        }
+    }
+
+    @Test fun addNoteReasonsMapToResults() = test { session ->
+        answerNotes("""{"saved":true}""")
+        assertEquals(NoteResult.Saved, session.addNote("buy milk", emptyList()))
+        answerNotes("""{"saved":false,"reason":"secret"}""")
+        assertEquals(NoteResult.NotSaved("secret"), session.addNote("buy milk", emptyList()))
+    }
+
+    // With no handler for the channel the fake server refuses the call.
+    @Test fun addNoteServerErrorGivesFailed() = test { session ->
+        assertEquals(
+            NoteResult.Failed(Problem.Server("Rejected local call: memory:addNote")),
+            session.addNote("buy milk", emptyList()),
+        )
+    }
+
+    @Test fun addNoteWithFileGivesNotPicturesWithoutCall() = test { session ->
+        val file = AttachedFile("f1", "a.txt", "text/plain", 3)
+        assertEquals(NoteResult.NotPictures, session.addNote("buy milk", listOf(file)))
+        assertEquals(0, rpcs(Channels.MEMORY_ADD_NOTE))
     }
 }

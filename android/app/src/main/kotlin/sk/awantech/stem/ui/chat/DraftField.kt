@@ -24,7 +24,9 @@ internal class DraftField(
     private val drafts: DraftStore,
     private val newId: () -> String = { UUID.randomUUID().toString() },
 ) {
-    private var key = key
+    /** Where the draft is stored: the chat it belongs to. */
+    var key = key
+        private set
 
     /** Whether this is the draft of a chat that has not started yet. */
     val isNewChat: Boolean get() = key == NEW_CHAT_DRAFT
@@ -67,6 +69,13 @@ internal class DraftField(
     fun prefix(text: String): Boolean {
         caretToEnd++
         return draft.text.startsWith(text) || edit(text + draft.text)
+    }
+
+    /** Empties the field; [keepMeta] leaves the persona and privacy. False when not saved, as for [edit]. */
+    fun clear(keepMeta: Boolean): Boolean {
+        val old = draft
+        draft = if (keepMeta) Draft(newId(), personaId = old.personaId, isPrivate = old.isPrivate) else Draft(newId())
+        return save()
     }
 
     /** False when the change could not be saved, as for [edit]. */

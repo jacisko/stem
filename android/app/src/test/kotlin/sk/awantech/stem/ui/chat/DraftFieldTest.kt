@@ -110,6 +110,20 @@ class DraftFieldTest {
         assertTrue(field("chat:new").draft.isPrivate)
     }
 
+    @Test fun clearKeepMetaKeepsPersonaAndPrivate() {
+        val field = field("chat:new")
+        field.edit("buy milk")
+        field.add(listOf(file("a")))
+        field.setPersona("p1")
+        field.setPrivate(true)
+        val before = field.draft.id
+        assertTrue(field.clear(keepMeta = true))
+        assertNotEquals(before, field.draft.id)
+        assertEquals(Draft(field.draft.id, personaId = "p1", isPrivate = true), field.draft)
+        // An empty draft leaves nothing in the store.
+        assertNull(store.load("chat:new"))
+    }
+
     @Test fun takesBackTextASendReturned() {
         val field = field()
         field.edit("next")
