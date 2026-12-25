@@ -9,9 +9,22 @@ class LicencesTest {
     private val raw = File(System.getProperty("stem.resDir")!!, "raw")
 
     @Test
-    fun dialogListsLucideAndVico() {
+    fun dialogListsEveryBundledLibrary() {
         assertTrue(R.raw.lucide_license in LICENCES)
         assertTrue(R.raw.vico_license in LICENCES)
+        assertTrue(R.raw.pele_license in LICENCES)
+        assertTrue(R.raw.dompurify_license in LICENCES)
+    }
+
+    @Test
+    fun diagramEntriesNameTheirLicences() {
+        val pele = unwrapLines(File(raw, "pele_license.txt").readText())
+        assertTrue(pele, "MIT License" in pele)
+        assertTrue(pele, "kepano" in pele)
+        val dompurify = unwrapLines(File(raw, "dompurify_license.txt").readText())
+        assertTrue(dompurify, "DOMPurify" in dompurify)
+        assertTrue(dompurify, "Apache License" in dompurify)
+        assertTrue(dompurify, "Mozilla Public License" in dompurify)
     }
 
     @Test

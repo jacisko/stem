@@ -163,6 +163,13 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
+      # The app packages pele and DOMPurify from the repo's node_modules.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+        working-directory: .
       # A commit made on Windows does not record the executable bit.
       - run: chmod +x gradlew
       - run: ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug

@@ -2,13 +2,15 @@
 
 A native Android port of the iPhone app in `ios/`. Ported from Stem 0.8.1 (`v0.8.1`).
 
-Milestone 1 is built: pairing, the chat list with folders, settings and unpairing, the chat screen with streaming, Send and Stop, safe sending, readable replies (MDX shown as text) and command approvals. From milestone 3, attachments are built: photos, camera shots and PDFs, added with the "+" button or through Android's Share menu. [PARITY.md](PARITY.md) lists what is planned for each iOS file.
+Milestone 1 is built: pairing, the chat list with folders, settings and unpairing, the chat screen with streaming, Send and Stop, safe sending, readable replies and command approvals. From milestone 3, attachments (photos, camera shots and PDFs, added with the "+" button or through Android's Share menu) and the composer's model, effort, Fast, Web and MDX controls are built. Milestone 4 is built: replies draw their components (callouts, steps, tabs, tables, stats, comparisons, charts, quizzes, forms, reply buttons and diagrams). [PARITY.md](PARITY.md) lists what is planned for each iOS file.
 
 There are two modules. `core` is plain Kotlin with no Android dependency, and `app` is the Android app. It needs Android 13 or later.
 
 ## Build
 
 You need a JDK (the one bundled with Android Studio works) and the Android SDK. Point Gradle at the SDK with `ANDROID_HOME`, or with `sdk.dir` in `android/local.properties`. Run these from `android/`. On Windows use `.\gradlew.bat` in place of `./gradlew`.
+
+The app packages the two diagram libraries, pele and DOMPurify, from the repo's `node_modules`. Run `npm ci` in the repo root (Node 24 or newer) on the computer that builds, before the first build and after the root `package-lock.json` changes.
 
 ```
 ./gradlew :app:assembleDebug :app:lintDebug
@@ -115,7 +117,6 @@ Windows PowerShell 5 corrupts the file on `>`, so run these in `cmd` or a POSIX 
 | The confirmation "I'll remember that" stays visible while the chat is open | iOS shows it and then drops it when it reloads the history |
 | Late history answers are dropped | They could overwrite newer messages |
 | No draft prefetch | It can send unsent text to the AI provider |
-| New chats use plain Markdown until the MDX components are ported | The components do not exist yet |
 | No in-app mic: dictate with the keyboard's mic | Android gives apps no way to start the keyboard's mic, and the keyboard's own languages work |
 | Release builds do not allow plain HTTP at all | iOS allows it to the phone itself, which only testing needs |
 | Warm desktop palette instead of iOS system colours | The app matches Stem on the desktop |
@@ -127,6 +128,16 @@ Windows PowerShell 5 corrupts the file on `>`, so run these in `cmd` or a POSIX 
 | PDFs can be sent as page images | The server reads only a PDF's text, so scans need it |
 | A message with files is not resent on its own | The user decides; Send again keeps the turn id |
 | Asks before uploading more than 20 MB on a metered network | Limits mobile data use |
-| Planned, not built yet: composer extras (model pills, suggestions) | Deferred to milestones 3 and 4 |
+| A fact change shows as readable text | Its view comes with mail |
+| The answer bar finds its form from the replies and saved drafts, not from forms that register when shown | A registered form would be lost on rotation once scrolled off screen |
+| A quiz or form locks when its send has started, not at the tap | The send can be refused before it starts |
+| A refused send from a quiz, form or reply button shows Android's refusal notice, without Edit | The notice replaces the iOS banner; the text is dropped as on iOS |
+| A diagram that fails, or takes the renderer down, stays a code block for the rest of the session | Reopening the chat would fail again |
+| While a reply streams, unfinished tags are trimmed | No half-written tags on screen |
+| Charts are drawn with Vico, not Swift Charts | Android has no built-in chart library |
+| The diagram scripts are loaded by a fixed page from the app's assets, not injected | The web view gets a real origin, so its policy and message channel can be limited to it |
+| Planned, not built yet: slash command suggestions and persona chips | Deferred to milestone 3 |
+
+[PARITY.md](PARITY.md#differences-from-ios) lists smaller differences in behaviour.
 
 To dictate, tap the message field, then the mic on your keyboard if it has one. The keyboard turns speech into text and decides where the audio goes; the app gets only the text, and Stem gets it when you tap Send.

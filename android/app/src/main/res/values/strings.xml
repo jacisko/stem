@@ -234,6 +234,7 @@
     <string name="chart_show_table">Table</string>
     <string name="chart_show_chart">Chart</string>
     <string name="chart_total">total</string>
+    <string name="diagram_failed">Couldn’t draw this diagram</string>
     <string name="quiz_question">Question %1$d</string>
     <string name="quiz_check">Check answers</string>
     <string name="quiz_score">Score: %1$d/%2$d</string>

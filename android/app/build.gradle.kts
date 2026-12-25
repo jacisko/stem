@@ -1,3 +1,5 @@
+import javax.inject.Inject
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -57,6 +59,42 @@ android {
     }
 }
 
+// The diagram view runs the same two libraries as the desktop, taken from the repo's npm install.
+abstract class CopyDiagramScripts : DefaultTask() {
+    @get:InputFiles
+    abstract val scripts: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val assetsDir: DirectoryProperty
+
+    @get:Inject
+    abstract val files: FileSystemOperations
+
+    @TaskAction
+    fun copy() {
+        scripts.forEach {
+            if (!it.isFile) throw GradleException("Missing ${it.path}: run npm ci in the repository root")
+        }
+        files.sync {
+            from(scripts)
+            into(assetsDir.dir("diagram"))
+        }
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val name = variant.name.replaceFirstChar { it.uppercase() }
+        val copy = tasks.register<CopyDiagramScripts>("copy${name}DiagramScripts") {
+            scripts.from(
+                rootDir.resolve("../node_modules/pele/dist/pele.global.js"),
+                rootDir.resolve("../node_modules/dompurify/dist/purify.min.js"),
+            )
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(copy, CopyDiagramScripts::assetsDir)
+    }
+}
+
 dependencies {
     implementation(project(":core"))
 
@@ -64,6 +102,7 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
     implementation(libs.androidx.core)
+    implementation(libs.androidx.webkit)
     implementation(libs.lifecycle.process)
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.navigation3.runtime)

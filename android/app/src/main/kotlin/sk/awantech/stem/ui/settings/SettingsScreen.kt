@@ -229,7 +229,12 @@ private fun RowDivider() {
 }
 
 /** The licence texts of the bundled libraries, shown one after another. */
-internal val LICENCES = listOf(R.raw.lucide_license, R.raw.vico_license)
+internal val LICENCES = listOf(
+    R.raw.lucide_license,
+    R.raw.vico_license,
+    R.raw.pele_license,
+    R.raw.dompurify_license,
+)
 
 @Composable
 private fun LicencesDialog(onDismiss: () -> Unit) {

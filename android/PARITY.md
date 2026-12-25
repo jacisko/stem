@@ -4,6 +4,8 @@ One row per file in `ios/Stem/`, with the milestone that ports it.
 
 Milestone 1 is built and passed its checks on a Pixel 9 Pro XL on 2026-12-22, against a local Stem with the fake backend and against one with a real model. It is not yet checked against a real server over Tailscale.
 
+From milestone 3, attachments and the composer's model, effort, Fast and Web controls are built. Milestone 4 is built.
+
 | Milestone | Content |
 | --- | --- |
 | 1 | Pairing, chat list, chat, safe sending, readable replies, command approvals |
@@ -24,21 +26,21 @@ Milestone 1 is built and passed its checks on a Pixel 9 Pro XL on 2026-12-22, ag
 | `Markdown/MarkdownView.swift` | 1 |
 | `Markdown/MdxCopy.swift` | 1 |
 | `Markdown/MdxTree.swift` | 1 |
-| `Markdown/MdxView.swift` | 4 |
-| `Markdown/MdxGallery.swift` | not ported (preview screen for developers) |
+| `Markdown/MdxView.swift` | 4, done |
+| `Markdown/MdxGallery.swift` | 4, done in debug builds only (preview screen for developers) |
 | `Markdown/PhoneLinks.swift` | 1 |
-| `Markdown/Components/DiagramView.swift` | 4 |
-| `Markdown/Components/MdxChart.swift` | 4 |
-| `Markdown/Components/MdxData.swift` | 1 (parsing for readable text); 4 |
-| `Markdown/Components/MdxDataViews.swift` | 4 |
-| `Markdown/Components/MdxFactChange.swift` | 4 |
-| `Markdown/Components/MdxFormHost.swift` | 4 |
-| `Markdown/Components/MdxInteractive.swift` | 4 |
-| `Markdown/Components/MdxProse.swift` | 4 |
+| `Markdown/Components/DiagramView.swift` | 4, done |
+| `Markdown/Components/MdxChart.swift` | 4, done |
+| `Markdown/Components/MdxData.swift` | 1 (parsing for readable text); 4, done |
+| `Markdown/Components/MdxDataViews.swift` | 4, done |
+| `Markdown/Components/MdxFactChange.swift` | 5 (readable text until then) |
+| `Markdown/Components/MdxFormHost.swift` | 4, done |
+| `Markdown/Components/MdxInteractive.swift` | 4, done |
+| `Markdown/Components/MdxProse.swift` | 4, done |
 | `Models/Inbox.swift` | 1 |
 | `Models/Share.swift` | 6 |
-| `Models/Types.swift` | 1; mail and sharing types in 5 and 6 |
-| `Stores/AppModel.swift` | 1 |
+| `Models/Types.swift` | 1; model types done in 3; mail and sharing types in 5 and 6 |
+| `Stores/AppModel.swift` | 1; composer controls done in 3 |
 | `Stores/ApprovalStore.swift` | 1; other kinds in 3 |
 | `Stores/ChatListStore.swift` | 1 |
 | `Stores/DraftStore.swift` | 1; attachments done in 3 |
@@ -56,7 +58,7 @@ Milestone 1 is built and passed its checks on a Pixel 9 Pro XL on 2026-12-22, ag
 | `Transport/StemClient.swift` | 1; upload done in 3 |
 | `Views/ApprovalCard.swift` | 1; other kinds in 3 |
 | `Views/ChatListView.swift` | 1; folder management in 3 |
-| `Views/Composer.swift` | 1; attachments done in 3 (pasting an image is left out); model and commands in 3 |
+| `Views/Composer.swift` | 1; attachments done in 3 (pasting an image is left out); model, effort, Fast, Web and MDX controls done in 3; commands in 3 |
 | `Views/DictationViews.swift` | not ported: the keyboard's voice typing is used |
 | `Views/MailViews.swift` | 5 |
 | `Views/PairView.swift` | 1 |
@@ -64,3 +66,15 @@ Milestone 1 is built and passed its checks on a Pixel 9 Pro XL on 2026-12-22, ag
 | `Views/ShareSheet.swift` | 6 |
 | `Views/SplitLayout.swift` | not ported (split layout) |
 | `Views/ThreadView.swift` | 1 |
+
+## Differences from iOS
+
+Smaller differences in behaviour. The main list is in [README.md](README.md#differences-from-ios).
+
+| Difference | Reason |
+| --- | --- |
+| A form's draft is kept under the turn's stable id (`runtimeTurnId`, else `turnId`, else the message id), not `turnId ?: id` | The real server changes `turnId` when a chat reloads, so the iOS key would bring a sent form back unsent |
+| A failed web search change returns the switch to the server's value | iOS keeps the tapped value until the next refresh |
+| The text that a field's Ask puts in the composer is built in `core` | It sits with the other texts that components write, under unit tests |
+| Callout fills mix 9, 12, 12 and 10 % of info, warn, success and danger | The desktop's `.callout-*` backgrounds; iOS uses 10 % for all |
+| A diagram is at most 16 000 dp tall, and a taller one is clipped | Compose cannot lay out very large heights; iOS has no ceiling |

@@ -2,6 +2,7 @@ package sk.awantech.stem.ui.mdx
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -73,7 +74,7 @@ private fun Component(node: ReplyNode.Component, context: ReplyContext) {
         is ComponentSpec.Compare -> MdxCompare(spec)
         is ComponentSpec.FactChange -> Readable(node)
         // What is tapped or dragged is no part of a selection of the reply's text.
-        is ComponentSpec.Diagram -> DisableSelection { Readable(node) }
+        is ComponentSpec.Diagram -> DisableSelection { MdxDiagram(spec, isSystemInDarkTheme()) }
         is ComponentSpec.Quiz -> DisableSelection { MdxQuiz(spec, context) }
         is ComponentSpec.Form -> DisableSelection {
             val form = context.form(spec)
