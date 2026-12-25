@@ -9,7 +9,7 @@ sealed interface NoteResult {
     /** The server kept nothing; [reason] is its word for why. */
     data class NotSaved(val reason: String?) : NoteResult
 
-    /** An attached file is not a picture; nothing was sent. */
+    /** An attached file is neither a picture nor a PDF sent as page images; nothing was sent. */
     data object NotPictures : NoteResult
 
     /** The note is larger than one request may be; nothing was sent. */

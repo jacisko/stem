@@ -132,6 +132,7 @@
     <string name="note_secret">That looks like a secret, so it wasn\'t saved</string>
     <string name="note_image">Couldn\'t save that picture</string>
     <string name="note_not_saved">Not saved</string>
+    <string name="note_too_large">That note is too large to save</string>
     <string name="note_pictures_only">Notes take pictures only, not files</string>
     <string name="back">Back</string>
     <string name="copy_reply">Copy reply</string>

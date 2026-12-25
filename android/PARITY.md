@@ -43,7 +43,7 @@ From milestone 3, attachments and the composer's model, effort, Fast and Web con
 | `Stores/AppModel.swift` | 1; composer controls done in 3 |
 | `Stores/ApprovalStore.swift` | 1; other kinds in 3 |
 | `Stores/ChatListStore.swift` | 1 |
-| `Stores/DraftStore.swift` | 1; attachments done in 3 |
+| `Stores/DraftStore.swift` | 1; attachments done in 3; note pictures done in 3 |
 | `Stores/InterStemStore.swift` | 5 |
 | `Stores/MailStore.swift` | 5 |
 | `Stores/PhoneDictation.swift` | not ported: the keyboard's voice typing is used |
@@ -58,7 +58,7 @@ From milestone 3, attachments and the composer's model, effort, Fast and Web con
 | `Transport/StemClient.swift` | 1; upload done in 3 |
 | `Views/ApprovalCard.swift` | 1; other kinds in 3 |
 | `Views/ChatListView.swift` | 1; folder management in 3 |
-| `Views/Composer.swift` | 1; attachments done in 3 (pasting an image is left out); model, effort, Fast, Web and MDX controls done in 3; commands in 3 |
+| `Views/Composer.swift` | 1; attachments done in 3 (pasting an image is left out); model, effort, Fast, Web and MDX controls done in 3; commands done in 3 |
 | `Views/DictationViews.swift` | not ported: the keyboard's voice typing is used |
 | `Views/MailViews.swift` | 5 |
 | `Views/PairView.swift` | 1 |

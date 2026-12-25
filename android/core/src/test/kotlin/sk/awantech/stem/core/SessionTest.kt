@@ -13,6 +13,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -42,6 +43,7 @@ class SessionTest {
     @get:Rule val folder = TemporaryFolder()
 
     private val server = FakeStemServer()
+    private val drafts = MemoryDraftStore()
     private val records = MemorySendRecordStore()
     private val clock = FakeClock(1_000_000)
     private val log = MemoryEventLog()
@@ -51,7 +53,7 @@ class SessionTest {
     private fun test(attachments: AttachmentFiles? = null, block: suspend (Session) -> Unit) = runBlocking {
         val scope = CoroutineScope(coroutineContext + SupervisorJob())
         val session = Session(
-            server.creds, MemoryDraftStore(), records, MemoryChatListCache(), clock, log, scope, attachments,
+            server.creds, drafts, records, MemoryChatListCache(), clock, log, scope, attachments,
         )
         try {
             withTimeout(20_000) { block(session) }
@@ -224,5 +226,101 @@ class SessionTest {
         val file = AttachedFile("f1", "a.txt", "text/plain", 3)
         assertEquals(NoteResult.NotPictures, session.addNote("buy milk", listOf(file)))
         assertEquals(0, rpcs(Channels.MEMORY_ADD_NOTE))
+    }
+
+    private fun picture(id: String, name: String, mime: String = "image/jpeg") = AttachedFile(id, name, mime, 3)
+
+    private fun noteArgs() = server.rpcs.single { it.channel == Channels.MEMORY_ADD_NOTE }.args
+
+    private fun json(text: String) = StemJson.json.parseToJsonElement(text)
+
+    @Test fun addNoteSendsPictureInlineWithMime() {
+        answerNotes("""{"saved":true}""")
+        val files = copies().apply { put("f1", "cat".toByteArray()) }
+        test(files) { session ->
+            assertEquals(NoteResult.Saved, session.addNote("my cat", listOf(picture("f1", "cat.png", "image/png"))))
+            assertEquals(
+                json("""["my cat",[{"name":"cat.png","dataBase64":"Y2F0","mime":"image/png"}]]"""),
+                noteArgs(),
+            )
+            assertEquals(mapOf("pictures" to 1L), log.entries.single { it.event == "note.add" }.numbers)
+        }
+    }
+
+    @Test fun addNotePdfPagesSentAsImages() {
+        answerNotes("""{"saved":true}""")
+        val files = copies().apply {
+            put("pdf", "doc".toByteArray())
+            put("p1", "one".toByteArray())
+            put("p2", "two".toByteArray())
+        }
+        val pdf = AttachedFile(
+            "pdf", "a.pdf", "application/pdf", 3,
+            pages = listOf(picture("p1", "a p1.jpg"), picture("p2", "a p2.jpg")),
+        )
+        test(files) { session ->
+            session.addNote("", listOf(pdf))
+            assertEquals(
+                json(
+                    """[{"name":"a p1.jpg","dataBase64":"b25l","mime":"image/jpeg"},
+                        {"name":"a p2.jpg","dataBase64":"dHdv","mime":"image/jpeg"}]""",
+                ),
+                noteArgs()[1].jsonArray,
+            )
+            assertEquals(mapOf("pictures" to 2L), log.entries.single { it.event == "note.add" }.numbers)
+        }
+    }
+
+    @Test fun addNotePdfAsFileGivesNotPicturesWithoutCall() {
+        val files = copies().apply { put("pdf", "doc".toByteArray()) }
+        test(files) { session ->
+            val sent = listOf(picture("pdf", "a.pdf", "application/pdf"))
+            assertEquals(NoteResult.NotPictures, session.addNote("buy milk", sent))
+            assertEquals(0, rpcs(Channels.MEMORY_ADD_NOTE))
+            assertEquals(0, log.entries.count { it.event == "note.add" })
+        }
+    }
+
+    // Under 25 MB on disk, over it once base64 has added a third.
+    @Test fun addNoteOverLimitGivesTooLargeWithoutCall() {
+        answerNotes("""{"saved":true}""")
+        val files = copies().apply { put("f1", ByteArray(20 * 1024 * 1024)) }
+        test(files) { session ->
+            assertEquals(NoteResult.TooLarge, session.addNote("big", listOf(picture("f1", "big.jpg"))))
+            assertEquals(0, rpcs(Channels.MEMORY_ADD_NOTE))
+            assertEquals(0, log.entries.count { it.event == "note.add" })
+        }
+    }
+
+    @Test fun savedPictureNoteRemovesTheCopies() {
+        val files = copies().apply {
+            put("f1", "cat".toByteArray())
+            put("late", "dog".toByteArray())
+            put("other", "owl".toByteArray())
+        }
+        val draft = Draft("d1", "my cat", files = listOf(picture("f1", "cat.jpg")))
+        drafts.save("chat:t1", draft)
+        // A picture attached while the save is under way goes with the draft.
+        server.handle(Channels.MEMORY_ADD_NOTE) {
+            drafts.save("chat:t1", draft.copy(files = draft.files + picture("late", "dog.jpg")))
+            json("""{"saved":true}""")
+        }
+        test(files) { session ->
+            assertEquals(NoteResult.Saved, session.notes.save(draft) { "chat:t1" }.await())
+            assertEquals(setOf("other"), files.ids().keys)
+            assertEquals(null, drafts.load("chat:t1"))
+        }
+    }
+
+    @Test fun unsavedPictureNoteKeepsTheCopies() {
+        answerNotes("""{"saved":false,"reason":"image"}""")
+        val files = copies().apply { put("f1", "cat".toByteArray()) }
+        val draft = Draft("d1", "my cat", files = listOf(picture("f1", "cat.jpg")))
+        drafts.save("chat:t1", draft)
+        test(files) { session ->
+            assertEquals(NoteResult.NotSaved("image"), session.notes.save(draft) { "chat:t1" }.await())
+            assertEquals(setOf("f1"), files.ids().keys)
+            assertEquals(draft, drafts.load("chat:t1"))
+        }
     }
 }

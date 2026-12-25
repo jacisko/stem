@@ -21,6 +21,6 @@ fun noteFlash(r: NoteResult): String = when (r) {
         },
     )
     NoteResult.NotPictures -> stringResource(R.string.note_pictures_only)
-    NoteResult.TooLarge -> stringResource(R.string.note_image)
+    NoteResult.TooLarge -> stringResource(R.string.note_too_large)
     is NoteResult.Failed -> problemWords(r.problem).text()
 }
