@@ -3,12 +3,15 @@ package sk.awantech.stem.core.chat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import sk.awantech.stem.core.EventLog
 import sk.awantech.stem.core.attach.names
 import sk.awantech.stem.core.compose.DEFAULT_CHAT_FORMAT
 import sk.awantech.stem.core.compose.TurnSettings
@@ -21,6 +24,7 @@ import sk.awantech.stem.core.send.SendStatus
 import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.ChatHistory
 import sk.awantech.stem.core.wire.QueuedChatMessage
+import sk.awantech.stem.core.wire.SkillLearnResult
 import java.io.IOException
 import java.util.UUID
 
@@ -40,6 +44,7 @@ class ChatController(
     private val scope: CoroutineScope,
     /** Whether the server may have a chat queue; an older one refuses the call. */
     private val queueAvailable: () -> Boolean = { true },
+    private val log: EventLog? = null,
     /** The composer's settings, asked for at each send. */
     private val turnSettings: (newChat: Boolean) -> TurnSettings = { TurnSettings.NONE },
 ) {
@@ -184,6 +189,24 @@ class ChatController(
         followed[turnId] = Followed(turnId, shown = true, sentFormat, sentPrivate)
         dispatch(ChatInput.LocalSend(turnId, draft.text, draft.files.names()))
         return turnId
+    }
+
+    /**
+     * Saves a skill from the chat's last turn. The request runs in [scope], so it
+     * goes on when the caller is cancelled, and is never repeated.
+     */
+    suspend fun learn(focus: String?): LearnResult {
+        val id = _state.value.threadId
+            ?: return LearnResult.Message("Send a message first — /learn saves a skill from the last turn.")
+        log?.log("learn", mapOf("threadId" to id))
+        val args = listOf(JsonPrimitive(id), focus?.takeUnless { it.isBlank() }?.let(::JsonPrimitive) ?: JsonNull)
+        return scope.async {
+            try {
+                LearnResult.Message(client.call(Channels.SKILLS_LEARN, args, SkillLearnResult.serializer()).message)
+            } catch (e: StemFailure) {
+                LearnResult.Failed(e.problem)
+            }
+        }.await()
     }
 
     /** Stops a send still on its way; otherwise interrupts the turn running in this chat. */

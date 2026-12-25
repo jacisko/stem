@@ -22,6 +22,7 @@ object Channels {
     const val SETTINGS_UPDATE_WEB_SEARCH = "settings:updateWebSearch"
     const val DEVICES_REVOKE = "devices:revoke"
     const val MEMORY_ADD_NOTE = "memory:addNote"
+    const val SKILLS_LEARN = "skills:learn"
 
     // Pushes
     const val BACKEND_EVENT = "backend:event"

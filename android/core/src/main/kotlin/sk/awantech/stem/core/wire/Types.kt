@@ -373,3 +373,7 @@ data class Credentials(
 /** The answer to `memory:addNote`; [reason] says why a note was not saved. */
 @Serializable
 data class MemoryNoteResult(val saved: Boolean, val reason: String? = null)
+
+/** The answer to `skills:learn`; [message] says what happened, whether or not [ok]. */
+@Serializable
+data class SkillLearnResult(val ok: Boolean, val message: String)

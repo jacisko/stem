@@ -24,6 +24,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import sk.awantech.stem.core.attach.AttachedFile
 import sk.awantech.stem.core.chat.Draft
+import sk.awantech.stem.core.chat.LearnResult
+import sk.awantech.stem.core.compose.DraftCalls
 import sk.awantech.stem.core.compose.NoteResult
 import sk.awantech.stem.core.compose.NoteSaves
 
@@ -37,6 +39,15 @@ class ComposerNoteTest {
     private val saves = NoteSaves(CoroutineScope(Dispatchers.Main.immediate), store) { text, files ->
         notes += text to files
         if (files.isEmpty()) answer.await() else NoteResult.NotPictures
+    }
+
+    private val learnt = mutableListOf<String?>()
+    private val learnAnswer = CompletableDeferred<LearnResult>()
+    private val learns =
+        DraftCalls<LearnResult>(CoroutineScope(Dispatchers.Main.immediate), store, spends = { true })
+    private val learn: suspend (String?) -> LearnResult = {
+        learnt += it
+        learnAnswer.await()
     }
 
     private fun field(text: String = "", files: List<AttachedFile> = emptyList()): DraftField {
@@ -54,6 +65,8 @@ class ComposerNoteTest {
             confirmSend = { _, proceed -> proceed() },
             hasThread = true,
             notes = saves,
+            learns = learns,
+            onLearn = learn,
         )
     }
 
@@ -212,6 +225,82 @@ class ComposerNoteTest {
         input().performTextInput("/")
         rule.onNodeWithText("Save a note to memory").assertIsDisplayed()
         rule.onNodeWithText("Save a skill from the last turn").assertIsDisplayed()
+    }
+
+    @Test fun learnFlashesThenShowsAnswerAndClears() {
+        store.save(KEY, Draft("d1", "/learn deploys", personaId = "p1", isPrivate = true))
+        val field = DraftField(KEY, store)
+        show(field)
+        rule.onNodeWithContentDescription("Send").performClick()
+        rule.onNodeWithText("Learning…").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Send").assertDoesNotExist()
+        rule.runOnIdle { learnAnswer.complete(LearnResult.Message("Saved **deploys**")) }
+        rule.onNodeWithText("Saved **deploys**").assertIsDisplayed()
+        rule.runOnIdle {
+            assertEquals(listOf<String?>("deploys"), learnt)
+            assertEquals("", field.draft.text)
+            assertEquals("p1", field.draft.personaId)
+            assertEquals(true, field.draft.isPrivate)
+        }
+    }
+
+    @Test fun learnEndingAfterTheComposerLeftClearsTheStoredDraft() {
+        val field = field(text = "/learn")
+        var shown by mutableStateOf(true)
+        rule.setContent { if (shown) composer(field, busy = false)() }
+        rule.onNodeWithContentDescription("Send").performClick()
+        rule.runOnIdle { shown = false }
+        rule.runOnIdle { learnAnswer.complete(LearnResult.Message("Saved")) }
+        rule.runOnIdle {
+            assertEquals(listOf<String?>(null), learnt)
+            assertEquals(null, store.load(KEY))
+        }
+    }
+
+    @Test fun learnMenuEntryOnlyWithThread() {
+        var hasThread by mutableStateOf(false)
+        val field = field()
+        rule.setContent {
+            Composer(
+                field = field,
+                busy = false,
+                onSend = {},
+                onStop = {},
+                onAttach = {},
+                confirmSend = { _, proceed -> proceed() },
+                hasThread = hasThread,
+                learns = learns,
+                onLearn = learn,
+            )
+        }
+        rule.onNodeWithContentDescription("Attach").performClick()
+        rule.onNodeWithText("Photos").assertIsDisplayed()
+        rule.onNodeWithText("Learn a skill from the last turn").assertDoesNotExist()
+        rule.runOnIdle { hasThread = true }
+        rule.onNodeWithText("Learn a skill from the last turn").performClick()
+        rule.runOnIdle { assertEquals("/learn ", field.draft.text) }
+    }
+
+    @Test fun learnInNewChatSendsAsMessage() {
+        val field = field(text = "/learn deploys")
+        val sent = mutableListOf<String>()
+        rule.setContent {
+            Composer(
+                field = field,
+                busy = false,
+                onSend = { sent += it.text },
+                onStop = {},
+                onAttach = {},
+                confirmSend = { _, proceed -> proceed() },
+                learns = learns,
+                onLearn = learn,
+            )
+        }
+        rule.onNodeWithContentDescription("Send").performClick()
+        rule.runOnIdle {
+            assertEquals(listOf("/learn deploys"), sent)
+            assertEquals(emptyList<String?>(), learnt)
+        }
     }
 
     private companion object {

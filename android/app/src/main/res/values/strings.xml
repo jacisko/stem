@@ -123,7 +123,8 @@
     <string name="slash_learn_hint">Save a skill from the last turn</string>
     <string name="note_to_memory">Note to memory</string>
     <string name="back_to_message">Back to message</string>
-    <string name="learn_skill">Learn a skill from the last turn</string>
+    <string name="learn_from_last_turn">Learn a skill from the last turn</string>
+    <string name="learning">Learning…</string>
     <string name="save_note">Save note</string>
     <string name="note_saved">Saved to memory</string>
     <string name="note_empty">Nothing to save</string>

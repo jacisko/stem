@@ -59,7 +59,7 @@ fun AttachMenu(
             )
             if (onToggleNote != null || onLearn != null) HorizontalDivider()
             onToggleNote?.let { command(if (noteMode) R.string.back_to_message else R.string.note_to_memory, it) }
-            onLearn?.let { command(R.string.learn_skill, it) }
+            onLearn?.let { command(R.string.learn_from_last_turn, it) }
         }
     }
 }

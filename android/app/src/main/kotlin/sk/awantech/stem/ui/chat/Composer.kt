@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -45,7 +46,9 @@ import sk.awantech.stem.R
 import sk.awantech.stem.core.attach.AttachedFile
 import sk.awantech.stem.core.attach.fits
 import sk.awantech.stem.core.chat.Draft
+import sk.awantech.stem.core.chat.LearnResult
 import sk.awantech.stem.core.compose.ComposerInputs
+import sk.awantech.stem.core.compose.DraftCalls
 import sk.awantech.stem.core.compose.NoteResult
 import sk.awantech.stem.core.compose.NoteSaves
 import sk.awantech.stem.core.compose.SendAction
@@ -57,6 +60,8 @@ import sk.awantech.stem.core.compose.route
 import sk.awantech.stem.core.compose.sendArea
 import sk.awantech.stem.core.compose.slashSuggestions
 import sk.awantech.stem.ui.components.RoundIconButton
+import sk.awantech.stem.ui.problemWords
+import sk.awantech.stem.ui.text
 import java.io.File
 
 /**
@@ -68,6 +73,8 @@ import java.io.File
  * Each change of [focusRequests] focuses the field and opens the keyboard.
  * With [notes] there is a note mode, in which Send saves the draft to memory
  * through it instead of sending it. [hasThread] is whether the chat has started.
+ * With [learns] and [onLearn], `/learn` in a started chat calls [onLearn] with its
+ * focus instead of sending the text.
  */
 @Composable
 internal fun Composer(
@@ -86,11 +93,13 @@ internal fun Composer(
     focusRequests: Int = 0,
     hasThread: Boolean = false,
     notes: NoteSaves? = null,
+    learns: DraftCalls<LearnResult>? = null,
+    onLearn: (suspend (String?) -> LearnResult)? = null,
 ) {
     var flash by remember { mutableStateOf<Flash?>(null) }
     LaunchedEffect(flash) {
         if (flash == null) return@LaunchedEffect
-        delay(FLASH_MS)
+        delay(flash?.millis ?: return@LaunchedEffect)
         flash = null
     }
     // Kept when a new chat gets its thread, so that a note is not sent as a message.
@@ -105,6 +114,15 @@ internal fun Composer(
             if (!field.clear(keepMeta = true)) flash = Flash.Error(R.string.draft_not_saved)
         }
         saving = null
+    }
+    // As for a note save, for the `/learn` of this draft.
+    var learning by remember(field.draft.id) { mutableStateOf(learns?.running(field.draft.id)) }
+    LaunchedEffect(learning) {
+        val call = learning ?: return@LaunchedEffect
+        flash = Flash.Learning
+        flash = Flash.Learnt(call.await())
+        if (!field.clear(keepMeta = true)) flash = Flash.Error(R.string.draft_not_saved)
+        learning = null
     }
     LaunchedEffect(field, reloadOn) {
         // Before the next key press, which would save the field over the returned text.
@@ -138,10 +156,15 @@ internal fun Composer(
                 when (it) {
                     is Flash.Error -> stringResource(it.words)
                     is Flash.Note -> noteFlash(it.result)
+                    Flash.Learning -> stringResource(R.string.learning)
+                    is Flash.Learnt -> when (it.result) {
+                        is LearnResult.Message -> it.result.text
+                        is LearnResult.Failed -> problemWords(it.result.problem).text()
+                    }
                 },
                 color = when (it) {
                     is Flash.Error -> MaterialTheme.colorScheme.error
-                    is Flash.Note -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -176,7 +199,14 @@ internal fun Composer(
                         commands++
                     }
                 },
-                onLearn = null,
+                onLearn = if (hasThread && onLearn != null) {
+                    {
+                        replaceText("${SlashCommand.Learn.command} ")
+                        commands++
+                    }
+                } else {
+                    null
+                },
             )
             OutlinedTextField(
                 value = value.copy(text = field.draft.text),
@@ -229,7 +259,7 @@ internal fun Composer(
                 busy = busy,
                 canQueue = false,
                 noteMode = noteMode,
-                sending = saving != null,
+                sending = saving != null || learning != null,
                 hasText = field.draft.text.isNotBlank(),
                 hasFiles = field.draft.files.isNotEmpty(),
                 hasThread = hasThread,
@@ -237,12 +267,15 @@ internal fun Composer(
             // A draft over the limits is told about by the chips.
             val ready = canSend(inputs) && fits(field.draft.files) && field.importing == 0
             val submit = {
-                if (route(field.draft.text, inputs, steer = false) != SendAction.Note) {
+                val action = route(field.draft.text, inputs, steer = false)
+                if (action == SendAction.Note) {
+                    saving = notes?.save(field.draft, field::key)
+                } else if (action is SendAction.Learn && learns != null && onLearn != null) {
+                    learning = learns.run(field.draft, field::key) { onLearn(action.focus) }
+                } else {
                     confirmSend(field.draft) {
                         flash = if (field.send(onSend)) null else Flash.Error(R.string.send_not_saved)
                     }
-                } else {
-                    saving = notes?.save(field.draft, field::key)
                 }
             }
             when (sendArea(inputs)) {
@@ -252,17 +285,19 @@ internal fun Composer(
                     onClick = onStop,
                     filled = MaterialTheme.colorScheme.error,
                 )
-                SendArea.Send -> RoundIconButton(
-                    R.drawable.ic_arrow_up,
-                    stringResource(R.string.send),
-                    onClick = submit,
-                    filled = MaterialTheme.colorScheme.primary,
-                    enabled = ready,
-                )
-                SendArea.SaveNote -> if (saving != null) {
-                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.tertiary)
-                    }
+                SendArea.Send -> if (inputs.sending) {
+                    Sending(MaterialTheme.colorScheme.primary)
+                } else {
+                    RoundIconButton(
+                        R.drawable.ic_arrow_up,
+                        stringResource(R.string.send),
+                        onClick = submit,
+                        filled = MaterialTheme.colorScheme.primary,
+                        enabled = ready,
+                    )
+                }
+                SendArea.SaveNote -> if (inputs.sending) {
+                    Sending(MaterialTheme.colorScheme.tertiary)
                 } else {
                     RoundIconButton(
                         R.drawable.ic_brain,
@@ -275,6 +310,14 @@ internal fun Composer(
             }
         }
         controls()
+    }
+}
+
+/** Takes the Send button's place while its call is under way. */
+@Composable
+private fun Sending(color: Color) {
+    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(Modifier.size(20.dp), color = color)
     }
 }
 
@@ -298,12 +341,21 @@ private fun NoteChip(onClose: () -> Unit) {
     )
 }
 
-/** How long a line above the field stays. */
+/** How long a line above the field stays, and how long the answer to `/learn` does. */
 private const val FLASH_MS = 3_000L
+private const val LEARNT_MS = 8_000L
 
 /** The line above the field. */
 private sealed interface Flash {
+    val millis: Long get() = FLASH_MS
+
     data class Error(@StringRes val words: Int) : Flash
 
     data class Note(val result: NoteResult) : Flash
+
+    data object Learning : Flash
+
+    data class Learnt(val result: LearnResult) : Flash {
+        override val millis get() = LEARNT_MS
+    }
 }

@@ -453,6 +453,8 @@ private fun ChatContent(
             focusRequests = askFocus,
             hasThread = threadId != null,
             notes = session.notes,
+            learns = session.learns,
+            onLearn = controller::learn,
         )
     }
     meteredAsk?.let { ask ->

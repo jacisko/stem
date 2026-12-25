@@ -16,7 +16,9 @@ import sk.awantech.stem.core.attach.sweep
 import sk.awantech.stem.core.chat.ApprovalStore
 import sk.awantech.stem.core.chat.ChatController
 import sk.awantech.stem.core.chat.ChatListStore
+import sk.awantech.stem.core.chat.LearnResult
 import sk.awantech.stem.core.compose.ComposerSettings
+import sk.awantech.stem.core.compose.DraftCalls
 import sk.awantech.stem.core.compose.NoteResult
 import sk.awantech.stem.core.compose.NoteSaves
 import sk.awantech.stem.core.net.Connection
@@ -81,6 +83,9 @@ class Session(
 
     val notes = NoteSaves(own, drafts, ::addNote)
 
+    /** `/learn` calls under way. The draft is used up whatever the answer. */
+    val learns = DraftCalls<LearnResult>(own, drafts) { true }
+
     /** Messages sent while a reply runs can wait on the server instead of the composer refusing them. */
     val chatQueue: Boolean get() = Channels.CHATS_ENQUEUE in channels.value
 
@@ -114,6 +119,7 @@ class Session(
         threadId, folderId, client, connection, sends, chats, own,
         // Until the channels are known the queue is asked for anyway, as the iOS app does.
         queueAvailable = { chatQueue || channels.value.isEmpty() },
+        log = log,
         turnSettings = { composer.turn(it) },
     )
 
