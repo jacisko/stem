@@ -217,6 +217,35 @@ class ChatControllerTest {
         assertEquals("md", startTurns().single().format)
     }
 
+    @Test fun privateFirstSendMakesPrivateChat() = test {
+        val chat = session.chat(null, null)
+        chat.open()
+        chat.send(NEW, Draft("d1", "hello", isPrivate = true))
+        val state = chat.state.first { it.threadId != null && it.pendingTurnId == null }
+        assertTrue(state.isPrivate)
+    }
+
+    @Test fun olderSendResentAfterNewerKeepsItsPrivacy() = test {
+        // Neither send reaches a server, and each is stopped: both wait for the user.
+        server.startMode = StartMode.Status(502, "Bad gateway")
+        val chat = session.chat(null, null)
+        chat.open()
+        suspend fun unsent(draft: Draft, count: Int): String {
+            val turn = chat.send(NEW, draft)!!
+            awaitRpc(Channels.BACKEND_START_TURN, count)
+            chat.stop()
+            session.sends.sends.map { l -> l.firstOrNull { it.turnId == turn } }.filterIsInstance<SendStatus.AskUser>().first()
+            chat.busy.first { !it }
+            return turn
+        }
+        val older = unsent(Draft("d1", "secret", isPrivate = true), 1)
+        unsent(Draft("d2", "plain"), 2)
+        server.startMode = StartMode.Normal
+        session.sends.sendAgain(older)
+        val state = chat.state.first { it.threadId != null && it.pendingTurnId == null }
+        assertTrue(state.isPrivate)
+    }
+
     @Test fun setFormatShownThenRolledBackOnFailure() = test {
         val chat = session.chat(null, null)
         chat.open()

@@ -193,6 +193,9 @@ class SendManager(
                 serviceTier = settings.serviceTier,
                 // The format counts only on the turn that makes the chat.
                 format = if (newChat) settings.format ?: DEFAULT_CHAT_FORMAT else null,
+                // So do the persona and privacy; absent means none and not private.
+                private = true.takeIf { newChat && draft.isPrivate },
+                personaId = draft.personaId.takeIf { newChat },
             ),
             draftKey = draftKey,
             draftId = draft.id,
@@ -434,7 +437,13 @@ class SendManager(
                     val id = newTurnId()
                     val fresh = record.copy(
                         turnId = id,
-                        input = record.input.copy(turnId = id, threadId = found.threadId, format = null),
+                        input = record.input.copy(
+                            turnId = id,
+                            threadId = found.threadId,
+                            format = null,
+                            private = null,
+                            personaId = null,
+                        ),
                         knownThreadIds = null,
                         firstAttemptMs = clock.nowMs(),
                         state = State.Sending,

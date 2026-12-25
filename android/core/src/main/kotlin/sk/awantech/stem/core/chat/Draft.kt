@@ -12,6 +12,10 @@ data class Draft(
     /** Set when the text came back from a send that did not go through. */
     val restoredFromTurnId: String? = null,
     val files: List<AttachedFile> = emptyList(),
+    /** The persona a new chat is to start with. */
+    val personaId: String? = null,
+    /** Whether a new chat is to be private. */
+    val isPrivate: Boolean = false,
 ) {
     /** Nothing typed and nothing attached. */
     val isEmpty: Boolean get() = text.isBlank() && files.isEmpty()

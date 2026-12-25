@@ -3,6 +3,7 @@ package sk.awantech.stem.core.send
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -121,6 +122,69 @@ class SendManagerTest : SendTestBed() {
         val input = startTurns().single()
         assertEquals("chat-a", input.threadId)
         assertNull(input.format)
+    }
+
+    private fun sendChoices(threadId: String? = null): String {
+        val key = threadId ?: NEW
+        val draft = Draft("d1", TEXT, personaId = "p1", isPrivate = true)
+        drafts.save(key, draft)
+        return manager.send(key, draft, threadId, null, null)
+    }
+
+    private fun startTurnArgs() = rpcs(Channels.BACKEND_START_TURN).map { it.args.first() as JsonObject }
+
+    @Test fun newChatRecordCarriesPersonaAndPrivate() = test {
+        val id = sendChoices()
+        val recorded = records.all().single().input
+        assertEquals("p1", recorded.personaId)
+        assertEquals(true, recorded.private)
+        awaitStatus<SendStatus.Accepted>(id)
+        val args = startTurnArgs().single()
+        assertEquals(JsonPrimitive("p1"), args["personaId"])
+        assertEquals(JsonPrimitive(true), args["private"])
+    }
+
+    @Test fun existingChatLeavesPersonaAndPrivateOut() = test {
+        awaitStatus<SendStatus.Accepted>(sendChoices(threadId = "chat-a"))
+        val args = startTurnArgs().single()
+        assertFalse("personaId" in args)
+        assertFalse("private" in args)
+    }
+
+    @Test fun resendAfterRestartKeepsPersonaAndPrivate() {
+        var id = ""
+        test {
+            server.startMode = gateway
+            id = sendChoices()
+            awaitStatus<SendStatus.Checking>(id)
+        }
+        // A second manager over the same stores, as after the app has ended.
+        test {
+            server.startMode = StartMode.Normal
+            manager.start()
+            awaitStatus<SendStatus.Accepted>(id)
+        }
+        assertEquals(
+            listOf("p1" to true, "p1" to true),
+            startTurns().map { it.personaId to it.private },
+        )
+    }
+
+    @Test fun againToFoundThreadClearsPersonaAndPrivate() = test {
+        server.startMode = StartMode.DropAnswer
+        val id = sendChoices()
+        awaitStatus<SendStatus.Checking>(id)
+        server.startMode = StartMode.Normal
+        server.finishTurn(id, null)
+        server.closeStreams()
+        awaitStatus<SendStatus.AskUser>(id)
+        manager.sendAgain(id)
+        awaitStatus<SendStatus.Accepted>("t2")
+        val input = startTurns().last()
+        assertEquals("thread-1", input.threadId)
+        assertNull(input.format)
+        assertNull(input.personaId)
+        assertNull(input.private)
     }
 
     @Test fun refusedRestoresDraftAndDeletesRecord() = test {

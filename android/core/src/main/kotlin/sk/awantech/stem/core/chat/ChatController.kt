@@ -65,6 +65,8 @@ class ChatController(
         var shown: Boolean,
         /** The format it asks a new chat to have. */
         val format: String,
+        /** Whether it asks a new chat to be private. */
+        val isPrivate: Boolean = false,
         /** [SendManager.sends] has listed it at least once. */
         var seen: Boolean = false,
     )
@@ -73,6 +75,9 @@ class ChatController(
 
     /** The format of the latest send on its way, which is the one a chat it makes will have. */
     private var sentFormat = DEFAULT_CHAT_FORMAT
+
+    /** The privacy of that same send. */
+    private var sentPrivate = false
 
     private fun initialState(threadId: String?): ChatState {
         val row = threadId?.let { id -> chatList.chats.value.firstOrNull { it.threadId == id } }
@@ -155,7 +160,7 @@ class ChatController(
                 // Followed by its first id, as [onSends] looks it up; its bubble comes back once it is on its way.
                 val first = waiting.replaces ?: waiting.turnId
                 // Only a chat that exists has components, so no chat is made by this send.
-                if (first !in followed) followed[first] = Followed(waiting.turnId, shown = false, DEFAULT_CHAT_FORMAT)
+                if (first !in followed) followed[first] = Followed(waiting.turnId, shown = false, DEFAULT_CHAT_FORMAT, isPrivate = false)
                 sends.sendAgain(waiting.turnId)
                 waiting.turnId
             } else {
@@ -175,7 +180,8 @@ class ChatController(
         val settings = turnSettings(s.threadId == null)
         val turnId = sends.send(draftKey, draft, s.threadId, folderId, known, settings, restoreOnRefuse)
         sentFormat = settings.format ?: DEFAULT_CHAT_FORMAT
-        followed[turnId] = Followed(turnId, shown = true, sentFormat)
+        sentPrivate = draft.isPrivate
+        followed[turnId] = Followed(turnId, shown = true, sentFormat, sentPrivate)
         dispatch(ChatInput.LocalSend(turnId, draft.text, draft.files.names()))
         return turnId
     }
@@ -231,7 +237,7 @@ class ChatController(
             connection.status.value == ConnectionStatus.Live,
         )
         // The first turn made the chat, in the format and privacy it was sent with.
-        if (before.threadId == null && next.threadId != null) next = next.copy(format = sentFormat, isPrivate = false)
+        if (before.threadId == null && next.threadId != null) next = next.copy(format = sentFormat, isPrivate = sentPrivate)
         _state.value = next
         _busy.value = busy(next)
         effects.forEach(::run)
@@ -289,8 +295,11 @@ class ChatController(
                 continue
             }
             f.seen = true
-            // An older send, sent again after a newer one, brings its own format back.
-            if (status !is SendStatus.AskUser && status !is SendStatus.Refused) sentFormat = f.format
+            // An older send, sent again after a newer one, brings its own format and privacy back.
+            if (status !is SendStatus.AskUser && status !is SendStatus.Refused) {
+                sentFormat = f.format
+                sentPrivate = f.isPrivate
+            }
             val turnId = status.turnId
             if (turnId != f.turnId) {
                 val old = f.turnId

@@ -200,7 +200,10 @@ class FileStorageTest {
     fun todayDraftWithoutFilesLoads() {
         val dir = temp.newFolder("drafts")
         File(dir, "new.json").writeText("""{"id":"d1","text":"hello"}""")
-        assertEquals(Draft("d1", "hello"), FileDraftStore(dir, log).load("new"))
+        val loaded = FileDraftStore(dir, log).load("new")
+        assertEquals(Draft("d1", "hello"), loaded)
+        assertNull(loaded?.personaId)
+        assertEquals(false, loaded?.isPrivate)
         assertEquals(emptyList<String>(), events)
     }
 

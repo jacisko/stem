@@ -78,6 +78,8 @@ Without them `./gradlew :app:assembleRelease` builds an unsigned APK.
 
 An older build ignores the files of unsent messages and drafts and may send the text alone. Send or discard messages with files before installing an older build.
 
+An older build drops a saved draft's persona and private choice and may send the text without them. Send or discard such drafts before installing an older build.
+
 ## Pair
 
 Pairing works like the iPhone app's:

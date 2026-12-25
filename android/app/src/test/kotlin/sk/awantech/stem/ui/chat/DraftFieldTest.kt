@@ -90,6 +90,26 @@ class DraftFieldTest {
         assertEquals("hello", field.draft.text)
     }
 
+    @Test fun sendKeepsPersonaAndPrivateInFreshDraft() {
+        val field = field("chat:new")
+        field.edit("hello")
+        assertTrue(field.setPersona("p1"))
+        assertTrue(field.setPrivate(true))
+        val before = field.draft.id
+        assertTrue(field.send { store.delete("chat:new", it.id) })
+        assertNotEquals(before, field.draft.id)
+        assertEquals("", field.draft.text)
+        assertEquals("p1", field.draft.personaId)
+        assertTrue(field.draft.isPrivate)
+    }
+
+    @Test fun setPrivateSurvivesReloadWithText() {
+        val field = field("chat:new")
+        field.edit("hello")
+        assertTrue(field.setPrivate(true))
+        assertTrue(field("chat:new").draft.isPrivate)
+    }
+
     @Test fun takesBackTextASendReturned() {
         val field = field()
         field.edit("next")

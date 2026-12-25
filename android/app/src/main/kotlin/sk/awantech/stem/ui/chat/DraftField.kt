@@ -48,6 +48,18 @@ internal class DraftField(
         return save()
     }
 
+    /** The persona a new chat starts with; null for none. False when not saved, as for [edit]. */
+    fun setPersona(id: String?): Boolean {
+        draft = draft.copy(personaId = id)
+        return save()
+    }
+
+    /** Whether a new chat is private. False when not saved, as for [edit]. */
+    fun setPrivate(on: Boolean): Boolean {
+        draft = draft.copy(isPrivate = on)
+        return save()
+    }
+
     /**
      * Starts the text with [text] unless it already does, and has the caret put at the end. False when
      * the change could not be saved, as for [edit].
@@ -68,8 +80,9 @@ internal class DraftField(
 
     /**
      * Hands the trimmed draft to [onSend] and empties the field if the send took
-     * it from the store. False when it did not go: there is nothing to send, there
-     * are too many attachments, or the phone could not save it.
+     * it from the store; the persona and privacy stay. False when it did not go:
+     * there is nothing to send, there are too many attachments, or the phone
+     * could not save it.
      */
     fun send(onSend: (Draft) -> Unit): Boolean {
         val typed = draft
@@ -88,7 +101,7 @@ internal class DraftField(
             draft = typed
             save()
         } else {
-            draft = left ?: Draft(newId())
+            draft = left ?: Draft(newId(), personaId = typed.personaId, isPrivate = typed.isPrivate)
         }
         return true
     }
