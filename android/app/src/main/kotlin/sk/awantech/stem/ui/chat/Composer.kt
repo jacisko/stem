@@ -1,11 +1,14 @@
 package sk.awantech.stem.ui.chat
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -22,6 +25,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
@@ -42,6 +47,8 @@ import sk.awantech.stem.core.compose.SendArea
 import sk.awantech.stem.core.compose.canSend
 import sk.awantech.stem.core.compose.route
 import sk.awantech.stem.core.compose.sendArea
+import sk.awantech.stem.core.compose.steerOffered
+import sk.awantech.stem.ui.chats.MenuIcon
 import sk.awantech.stem.ui.components.RoundIconButton
 import java.io.File
 
@@ -50,8 +57,9 @@ import java.io.File
  * attachments of [field]. Send goes through [confirmSend], which calls its
  * second argument once the send may go ahead. While a reply runs and
  * [canQueue], a queue Send button beside Stop hands the draft to [enqueue]
- * through [launch], which must outlive the screen; [onDraftReturned] is called
- * when the draft came back because it was not queued. [hasThread] is whether
+ * through [launch], which must outlive the screen; holding it also offers to
+ * steer the draft into the running reply. [onDraftReturned] is called when the
+ * draft came back because it was not queued. [hasThread] is whether
  * the chat has started. [onPages] is asked to turn a PDF
  * into page images. [reloadOn] emits when a send may have given text back;
  * [ownTurns] is as in [DraftField.adoptRestored]. [controls] go under the field.
@@ -75,7 +83,7 @@ internal fun Composer(
     canQueue: Boolean = false,
     hasThread: Boolean = false,
     launch: (suspend () -> Unit) -> Unit = {},
-    enqueue: suspend (Draft) -> Boolean = { false },
+    enqueue: suspend (Draft, steer: Boolean) -> Boolean = { _, _ -> false },
     onDraftReturned: () -> Unit = {},
 ) {
     var failure by remember { mutableStateOf<Int?>(null) }
@@ -157,13 +165,14 @@ internal fun Composer(
             )
             // A draft over the limits is told about by the chips.
             val ready = canSend(inputs) && fits(field.draft.files) && field.importing == 0
-            val submit = {
-                when (route(field.draft.text.trim(), inputs, steer = false)) {
-                    SendAction.Enqueue -> confirmSend(field.draft) {
+            val submit = { steer: Boolean ->
+                when (val action = route(field.draft.text.trim(), inputs, steer)) {
+                    SendAction.Enqueue, SendAction.Steer -> confirmSend(field.draft) {
                         sending = true
                         launch {
                             try {
-                                if (!field.sendAsync(enqueue)) onDraftReturned()
+                                val queued = field.sendAsync { enqueue(it, action == SendAction.Steer) }
+                                if (!queued) onDraftReturned()
                             } finally {
                                 sending = false
                             }
@@ -184,27 +193,70 @@ internal fun Composer(
                         filled = MaterialTheme.colorScheme.error,
                     )
                     if (area == SendArea.StopAndQueue) {
-                        val hint = stringResource(R.string.queue_message_hint)
-                        RoundIconButton(
-                            R.drawable.ic_arrow_up,
-                            stringResource(R.string.queue_message),
-                            onClick = submit,
-                            modifier = Modifier.semantics { stateDescription = hint },
-                            filled = MaterialTheme.colorScheme.primary,
+                        QueueSendButton(
                             // The queue takes text only from here.
-                            enabled = ready && !inputs.hasFiles,
+                            canQueueNow = ready && !inputs.hasFiles,
+                            canSteerNow = ready && steerOffered(inputs),
+                            onQueue = { submit(false) },
+                            onSteer = { submit(true) },
                         )
                     }
                 }
                 SendArea.Send, SendArea.SaveNote -> RoundIconButton(
                     R.drawable.ic_arrow_up,
                     stringResource(R.string.send),
-                    onClick = submit,
+                    onClick = { submit(false) },
                     filled = MaterialTheme.colorScheme.primary,
                     enabled = ready,
                 )
             }
         }
         controls()
+    }
+}
+
+/** Send while a reply runs: a tap queues the draft, and holding it offers to steer it in instead. */
+@Composable
+private fun QueueSendButton(
+    canQueueNow: Boolean,
+    canSteerNow: Boolean,
+    onQueue: () -> Unit,
+    onSteer: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    val hint = stringResource(R.string.queue_message_hint)
+    val steer = stringResource(R.string.steer_now)
+    Box {
+        RoundIconButton(
+            R.drawable.ic_arrow_up,
+            stringResource(R.string.queue_message),
+            onClick = onQueue,
+            modifier = Modifier.semantics {
+                stateDescription = hint
+                if (canSteerNow) customActions = listOf(CustomAccessibilityAction(steer) { onSteer(); true })
+            },
+            filled = MaterialTheme.colorScheme.primary,
+            enabled = canQueueNow,
+            onLongClick = { menu = true },
+            onLongClickLabel = steer,
+        )
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            fun choose(action: () -> Unit) {
+                menu = false
+                action()
+            }
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.send_when_reply_ends)) },
+                leadingIcon = { MenuIcon(R.drawable.ic_clock) },
+                enabled = canQueueNow,
+                onClick = { choose(onQueue) },
+            )
+            DropdownMenuItem(
+                text = { Text(steer) },
+                leadingIcon = { MenuIcon(R.drawable.ic_corner_down_right) },
+                enabled = canSteerNow,
+                onClick = { choose(onSteer) },
+            )
+        }
     }
 }

@@ -460,7 +460,7 @@ private fun ChatContent(
             canQueue = canQueue,
             hasThread = threadId != null,
             launch = session::launch,
-            enqueue = { controller.enqueue(it, steer = false) },
+            enqueue = controller::enqueue,
             onDraftReturned = session::draftReturned,
         )
     }

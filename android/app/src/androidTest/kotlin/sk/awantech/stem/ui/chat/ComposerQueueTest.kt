@@ -1,12 +1,24 @@
 package sk.awantech.stem.ui.chat
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
+import androidx.compose.ui.test.assertTouchWidthIsEqualTo
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -20,8 +32,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import sk.awantech.stem.R
 import sk.awantech.stem.core.attach.AttachedFile
 import sk.awantech.stem.core.chat.Draft
+import sk.awantech.stem.ui.components.RoundIconButton
 
 @RunWith(AndroidJUnit4::class)
 class ComposerQueueTest {
@@ -34,6 +48,7 @@ class ComposerQueueTest {
     private val launch: (suspend () -> Unit) -> Unit = { work -> scope.launch { work() } }
 
     private val enqueued = mutableListOf<Draft>()
+    private val steers = mutableListOf<Boolean>()
     private var enqueueAnswer = true
     private var returned = 0
     private var sent: Draft? = null
@@ -62,7 +77,11 @@ class ComposerQueueTest {
                 canQueue = canQueue,
                 hasThread = true,
                 launch = launch,
-                enqueue = { enqueued += it; enqueueAnswer },
+                enqueue = { draft, steer ->
+                    enqueued += draft
+                    steers += steer
+                    enqueueAnswer
+                },
                 onDraftReturned = { returned++ },
             )
         }
@@ -75,6 +94,7 @@ class ComposerQueueTest {
         rule.onNodeWithContentDescription("Queue message").assertIsDisplayed().assertIsEnabled().performClick()
         rule.runOnIdle {
             assertEquals(listOf("later"), enqueued.map { it.text })
+            assertEquals(listOf(false), steers)
             assertEquals(null, sent)
             assertEquals("", field.draft.text)
             assertEquals(0, returned)
@@ -163,6 +183,97 @@ class ComposerQueueTest {
             reload.tryEmit(Unit)
         }
         rule.onNodeWithText("taken").assertIsDisplayed()
+    }
+
+    private fun holdQueueButton() =
+        rule.onNodeWithContentDescription("Queue message").performTouchInput { longClick() }
+
+    private fun customActions() = rule.onNodeWithContentDescription("Queue message")
+        .fetchSemanticsNode().config.getOrElse(SemanticsActions.CustomActions) { emptyList() }
+
+    @Test fun longPressShowsBothItems() {
+        show(field(text = "later"))
+        holdQueueButton()
+        rule.onNodeWithText("Send when the reply ends").assertIsDisplayed().assertIsEnabled()
+        rule.onNodeWithText("Steer now").assertIsDisplayed().assertIsEnabled()
+        rule.runOnIdle { assertEquals(emptyList<Draft>(), enqueued) }
+    }
+
+    @Test fun sendWhenTheReplyEndsQueuesWithoutSteering() {
+        val field = field(text = "later")
+        show(field)
+        holdQueueButton()
+        rule.onNodeWithText("Send when the reply ends").performClick()
+        rule.onNodeWithText("Send when the reply ends").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(listOf("later"), enqueued.map { it.text })
+            assertEquals(listOf(false), steers)
+            assertEquals("", field.draft.text)
+        }
+    }
+
+    @Test fun steerNowQueuesWithSteer() {
+        val field = field(text = "  now  ")
+        show(field)
+        holdQueueButton()
+        rule.onNodeWithText("Steer now").performClick()
+        rule.onNodeWithText("Steer now").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(listOf("now"), enqueued.map { it.text })
+            assertEquals(listOf(true), steers)
+            assertEquals(null, sent)
+            assertEquals("", field.draft.text)
+        }
+    }
+
+    // The queue button cannot be held with a file attached, so the file arrives while the menu is open.
+    @Test fun steerNowDisabledWithFile() {
+        val field = field(text = "later")
+        show(field)
+        holdQueueButton()
+        rule.runOnIdle { field.add(listOf(AttachedFile("p0", "p0.jpg", "image/jpeg", 10))) }
+        rule.onNodeWithText("Steer now").assertIsNotEnabled()
+        rule.onNodeWithText("Send when the reply ends").assertIsNotEnabled()
+        rule.runOnIdle { assertEquals(emptyList<String>(), customActions().map { it.label }) }
+    }
+
+    @Test fun steerCustomActionExists() {
+        show(field(text = "now"))
+        rule.runOnIdle {
+            val action = customActions().single()
+            assertEquals("Steer now", action.label)
+            action.action()
+        }
+        rule.runOnIdle {
+            assertEquals(listOf("now"), enqueued.map { it.text })
+            assertEquals(listOf(true), steers)
+        }
+    }
+
+    @Test fun roundIconButtonKeeps48dpWithLongClick() {
+        var taps = 0
+        var holds = 0
+        rule.setContent {
+            Box(Modifier.testTag("slot")) {
+                RoundIconButton(
+                    R.drawable.ic_arrow_up,
+                    "Held",
+                    onClick = { taps++ },
+                    onLongClick = { holds++ },
+                    onLongClickLabel = "Hold",
+                )
+            }
+        }
+        rule.onNodeWithTag("slot").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        rule.onNodeWithContentDescription("Held")
+            .assertTouchWidthIsEqualTo(48.dp)
+            .assertTouchHeightIsEqualTo(48.dp)
+            .performClick()
+            .performTouchInput { longClick() }
+        rule.runOnIdle {
+            assertEquals(1, taps)
+            assertEquals(1, holds)
+        }
     }
 
     private companion object {
