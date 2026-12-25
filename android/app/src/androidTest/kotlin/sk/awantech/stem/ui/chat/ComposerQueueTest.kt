@@ -52,6 +52,7 @@ class ComposerQueueTest {
     private var enqueueAnswer = true
     private var returned = 0
     private var sent: Draft? = null
+    private val attached = mutableListOf<AttachKind>()
 
     @After fun cancelScope() = scope.cancel()
 
@@ -72,7 +73,7 @@ class ComposerQueueTest {
                 busy = busy,
                 onSend = { sent = it },
                 onStop = onStop,
-                onAttach = {},
+                onAttach = { attached += it },
                 confirmSend = { _, proceed -> proceed() },
                 canQueue = canQueue,
                 hasThread = true,
@@ -112,10 +113,24 @@ class ComposerQueueTest {
         }
     }
 
-    @Test fun queueButtonDisabledWithFiles() {
-        show(field(text = "later", files = listOf(AttachedFile("p0", "p0.jpg", "image/jpeg", 10))))
+    @Test fun queueButtonEnabledWithFiles() {
+        val field = field(text = "later", files = listOf(PHOTO))
+        show(field)
         rule.onNodeWithContentDescription("Stop").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Queue message").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Queue message").assertIsEnabled().performClick()
+        rule.runOnIdle {
+            assertEquals(listOf("later"), enqueued.map { it.text })
+            assertEquals(listOf(listOf(PHOTO)), enqueued.map { it.files })
+            assertEquals(listOf(false), steers)
+            assertEquals(emptyList<AttachedFile>(), field.draft.files)
+        }
+    }
+
+    @Test fun plusEnabledWhileBusy() {
+        show(field(text = "later"))
+        rule.onNodeWithContentDescription("Attach").assertIsEnabled().performClick()
+        rule.onNodeWithText("Photos").performClick()
+        rule.runOnIdle { assertEquals(listOf(AttachKind.Photos), attached) }
     }
 
     @Test fun busyWithoutQueueShowsStopOnly() {
@@ -226,14 +241,11 @@ class ComposerQueueTest {
         }
     }
 
-    // The queue button cannot be held with a file attached, so the file arrives while the menu is open.
     @Test fun steerNowDisabledWithFile() {
-        val field = field(text = "later")
-        show(field)
+        show(field(text = "later", files = listOf(PHOTO)))
         holdQueueButton()
-        rule.runOnIdle { field.add(listOf(AttachedFile("p0", "p0.jpg", "image/jpeg", 10))) }
+        rule.onNodeWithText("Send when the reply ends").assertIsEnabled()
         rule.onNodeWithText("Steer now").assertIsNotEnabled()
-        rule.onNodeWithText("Send when the reply ends").assertIsNotEnabled()
         rule.runOnIdle { assertEquals(emptyList<String>(), customActions().map { it.label }) }
     }
 
@@ -278,5 +290,6 @@ class ComposerQueueTest {
 
     private companion object {
         const val KEY = "chat:t1"
+        val PHOTO = AttachedFile("p0", "p0.jpg", "image/jpeg", 10)
     }
 }

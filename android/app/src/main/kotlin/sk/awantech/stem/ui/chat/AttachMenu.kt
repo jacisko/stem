@@ -25,11 +25,11 @@ enum class AttachKind(@StringRes val label: Int, @DrawableRes val icon: Int) {
 
 /** The "+" button and its menu of sources. */
 @Composable
-fun AttachMenu(enabled: Boolean, onAttach: (AttachKind) -> Unit) {
+fun AttachMenu(onAttach: (AttachKind) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        RoundIconButton(R.drawable.ic_plus, stringResource(R.string.attach), onClick = { open = true }, enabled = enabled)
-        DropdownMenu(expanded = open && enabled, onDismissRequest = { open = false }) {
+        RoundIconButton(R.drawable.ic_plus, stringResource(R.string.attach), onClick = { open = true })
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             AttachKind.entries.forEach { kind ->
                 DropdownMenuItem(
                     text = { Text(stringResource(kind.label)) },

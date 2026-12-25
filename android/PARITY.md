@@ -48,7 +48,7 @@ From milestone 3, attachments and the composer's model, effort, Fast and Web con
 | `Stores/MailStore.swift` | 5 |
 | `Stores/PhoneDictation.swift` | not ported: the keyboard's voice typing is used |
 | `Stores/PhoneVoice.swift` | not ported (realtime voice chat) |
-| `Stores/ThreadStore.swift` | 1; queue and steering controls in 3 |
+| `Stores/ThreadStore.swift` | 1; queue and steering done in 3 |
 | `Stores/VoiceEvents.swift` | not ported (realtime voice chat) |
 | `Transport/Connection.swift` | 1 |
 | `Transport/Credentials.swift` | 1 |
@@ -62,7 +62,7 @@ From milestone 3, attachments and the composer's model, effort, Fast and Web con
 | `Views/DictationViews.swift` | not ported: the keyboard's voice typing is used |
 | `Views/MailViews.swift` | 5 |
 | `Views/PairView.swift` | 1 |
-| `Views/QueuedMessages.swift` | 1 (read-only rows); 3 |
+| `Views/QueuedMessages.swift` | 1 (read-only rows); 3, done |
 | `Views/ShareSheet.swift` | 6 |
 | `Views/SplitLayout.swift` | not ported (split layout) |
 | `Views/ThreadView.swift` | 1 |
@@ -78,3 +78,7 @@ Smaller differences in behaviour. The main list is in [README.md](README.md#diff
 | The text that a field's Ask puts in the composer is built in `core` | It sits with the other texts that components write, under unit tests |
 | Callout fills mix 9, 12, 12 and 10 % of info, warn, success and danger | The desktop's `.callout-*` backgrounds; iOS uses 10 % for all |
 | A diagram is at most 16 000 dp tall, and a taller one is clipped | Compose cannot lay out very large heights; iOS has no ceiling |
+| The hold menu on the queue Send button has no text preview above it | Material menus have no preview area |
+| Queue row buttons are 48 dp touch targets | Android's minimum; iOS uses 30 pt |
+| The queue Send button has a TalkBack "Steer now" action | Android has no hidden hint that a hold opens a menu |
+| A message being queued is lost if Android kills the app before the server answers | Kept in memory only, as on iOS |

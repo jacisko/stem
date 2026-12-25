@@ -124,7 +124,7 @@ internal fun Composer(
             preview = preview,
         )
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AttachMenu(enabled = !busy, onAttach = onAttach)
+            AttachMenu(onAttach)
             OutlinedTextField(
                 value = value.copy(text = field.draft.text),
                 onValueChange = {
@@ -194,8 +194,7 @@ internal fun Composer(
                     )
                     if (area == SendArea.StopAndQueue) {
                         QueueSendButton(
-                            // The queue takes text only from here.
-                            canQueueNow = ready && !inputs.hasFiles,
+                            canQueueNow = ready,
                             canSteerNow = ready && steerOffered(inputs),
                             onQueue = { submit(false) },
                             onSteer = { submit(true) },

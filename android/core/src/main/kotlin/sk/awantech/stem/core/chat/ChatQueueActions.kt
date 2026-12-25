@@ -10,12 +10,17 @@ import sk.awantech.stem.core.compose.TurnSettings
 import sk.awantech.stem.core.net.Problem
 import sk.awantech.stem.core.net.StemClient
 import sk.awantech.stem.core.net.StemFailure
+import sk.awantech.stem.core.send.ATTACHMENTS_UNAVAILABLE
+import sk.awantech.stem.core.send.FILE_NOT_ON_PHONE
 import sk.awantech.stem.core.send.FileUploader
+import sk.awantech.stem.core.send.Prepared
+import sk.awantech.stem.core.send.SendRecord
 import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.QueueTaken
 import sk.awantech.stem.core.wire.QueuedChatMessage
 import sk.awantech.stem.core.wire.StartTurnInput
 import sk.awantech.stem.core.wire.StemJson
+import java.util.UUID
 
 /**
  * The calls on a chat's server queue: messages sent while a reply runs wait
@@ -28,8 +33,8 @@ internal class ChatQueueActions(
     private val threadId: () -> String?,
     private val loadQueue: suspend () -> Unit,
     private val turnSettings: (newChat: Boolean) -> TurnSettings,
-    @Suppress("unused") private val uploader: FileUploader?,
-    @Suppress("unused") private val files: AttachmentFiles?,
+    private val uploader: FileUploader?,
+    private val files: AttachmentFiles?,
     private val log: EventLog,
 ) {
     /**
@@ -38,16 +43,15 @@ internal class ChatQueueActions(
      */
     suspend fun enqueue(draft: Draft, steer: Boolean): Boolean {
         val id = threadId() ?: return false
-        // Queued files are not uploaded yet, so a draft with files stays in the composer.
-        if (draft.files.isNotEmpty()) return false
         val s = turnSettings(false)
-        val input = StartTurnInput(
+        var input = StartTurnInput(
             draft.text,
             id,
             model = s.model,
             effort = s.effort,
             serviceTier = s.serviceTier,
         )
+        if (draft.files.isNotEmpty()) input = upload(draft, input) ?: return false
         val queued = try {
             client.call(
                 Channels.CHATS_ENQUEUE,
@@ -59,11 +63,42 @@ internal class ChatQueueActions(
             return false
         }
         log.log("queue.enqueue", mapOf("queueId" to queued.id))
+        // The server has the files now. A PDF in page mode has its own copy and those of its pages.
+        draft.files.flatMap { listOf(it) + it.pages.orEmpty() }.forEach { files?.delete(it.id) }
         // The pushed queue usually beats this answer; when the chat was idle
         // the server sent it at once and the row is already gone.
         loadQueue()
         if (steer) steer(queued.id)
         return true
+    }
+
+    /**
+     * [input] naming the uploaded files of [draft], or null when they did not
+     * all get to the server. It tries once, so that the user hears at once.
+     */
+    private suspend fun upload(draft: Draft, input: StartTurnInput): StartTurnInput? {
+        val uploader = uploader ?: run {
+            dispatch(ChatInput.Failed(ATTACHMENTS_UNAVAILABLE))
+            return null
+        }
+        // Only carries the files through the upload; it is never stored.
+        val record = SendRecord(
+            turnId = "queue-${UUID.randomUUID()}",
+            input = input,
+            draftKey = "",
+            draftId = draft.id,
+            firstAttemptMs = System.currentTimeMillis(),
+            entries = draft.files,
+        )
+        val prepared = uploader.prepare(record, System::currentTimeMillis, save = {}, waitForLive = false)
+        val problem = when (prepared) {
+            is Prepared.Ready -> return prepared.record.input
+            is Prepared.Missing -> FILE_NOT_ON_PHONE
+            is Prepared.Refused -> prepared.problem
+            Prepared.Failed -> Problem.Unreachable("upload")
+        }
+        dispatch(ChatInput.Failed(problem))
+        return null
     }
 
     /** Hands queued message [id] to the running turn; the model reads it at its next tool call. */

@@ -106,12 +106,6 @@ class ComposerAttachTest {
         rule.onNodeWithContentDescription("Send").assertIsNotEnabled()
     }
 
-    @Test fun plusDisabledWhenBusy() {
-        show(field(text = "hello"), busy = true)
-        rule.onNodeWithContentDescription("Attach").assertIsNotEnabled()
-        rule.onNodeWithContentDescription("Stop").assertExists()
-    }
-
     class MemoryDrafts : DraftStore {
         private val drafts = mutableMapOf<String, Draft>()
 

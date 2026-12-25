@@ -327,14 +327,14 @@ class SendManager(
          */
         private suspend fun prepare(): Boolean {
             val uploader = uploader ?: run {
-                refuse(Problem.Server("Attachments are not available"))
+                refuse(ATTACHMENTS_UNAVAILABLE)
                 return false
             }
             publish(SendStatus.Sending(record.turnId, text, record.input.threadId, files = files))
-            val prepared = uploader.prepare(record, clock::nowMs) {
+            val prepared = uploader.prepare(record, clock::nowMs, save = {
                 record = it
                 records.save(it)
-            }
+            })
             when (prepared) {
                 is Prepared.Ready -> {
                     val now = clock.nowMs()
@@ -347,7 +347,7 @@ class SendManager(
                     // Only the attachments still on the phone go back to the field.
                     val kept = record.entries.filter { entry -> entry.uploadFiles().none { it.id in prepared.ids } }
                     record = record.copy(entries = kept)
-                    refuse(Problem.Server("A file is no longer on this phone"))
+                    refuse(FILE_NOT_ON_PHONE)
                 }
                 is Prepared.Refused -> refuse(prepared.problem)
                 Prepared.Failed -> ask(record, AskReason.UploadFailed, record.input.threadId)
