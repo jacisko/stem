@@ -129,7 +129,7 @@ Windows PowerShell 5 corrupts the file on `>`, so run these in `cmd` or a POSIX 
 | A message with files is not resent on its own | The user decides; Send again keeps the turn id |
 | Asks before uploading more than 20 MB on a metered network | Limits mobile data use |
 | A fact change shows as readable text | Its view comes with mail |
-| The answer bar finds its form from the replies and saved drafts, not from forms that register when shown | A registered form would be lost on rotation once scrolled off screen |
+| The answer bar finds its form from the replies and saved drafts, not from forms that register when shown; a form in a closed Collapsible or a later Tab joins once it has been shown, as on iOS | A registered form would be lost on rotation once scrolled off screen |
 | A quiz or form locks when its send has started, not at the tap | The send can be refused before it starts |
 | A refused send from a quiz, form or reply button shows Android's refusal notice, without Edit | The notice replaces the iOS banner; the text is dropped as on iOS |
 | A diagram that fails, or takes the renderer down, stays a code block for the rest of the session | Reopening the chat would fail again |

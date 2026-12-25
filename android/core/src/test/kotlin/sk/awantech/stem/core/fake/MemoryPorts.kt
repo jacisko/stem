@@ -47,6 +47,8 @@ class MemoryComposerPrefs : ComposerPrefsStore {
 
 class MemoryFormDrafts : FormDraftStore {
     private val drafts = mutableMapOf<String, FormDraft>()
+    override var generation = 0
+        private set
 
     override fun load(key: String): FormDraft? = drafts[key]
 
@@ -54,7 +56,10 @@ class MemoryFormDrafts : FormDraftStore {
         if (key.isNotEmpty()) drafts[key] = draft
     }
 
-    override fun clear() = drafts.clear()
+    override fun clear() {
+        drafts.clear()
+        generation++
+    }
 }
 
 class MemoryDraftStore : DraftStore {

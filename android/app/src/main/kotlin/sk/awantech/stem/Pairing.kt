@@ -27,6 +27,7 @@ import sk.awantech.stem.core.send.SendRecord
 import sk.awantech.stem.core.send.restore
 import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.Credentials
+import sk.awantech.stem.ui.mdx.DiagramOutcomes
 import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
@@ -141,5 +142,6 @@ class Pairing(
         cache.clear()
         composerPrefs.clear()
         formDrafts.clear()
+        DiagramOutcomes.clear()
     }
 }

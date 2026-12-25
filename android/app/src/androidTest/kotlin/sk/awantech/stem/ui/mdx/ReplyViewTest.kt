@@ -395,6 +395,8 @@ class ReplyViewTest {
 
 private class MemoryDrafts : FormDraftStore {
     private val drafts = mutableMapOf<String, FormDraft>()
+    override var generation = 0
+        private set
 
     override fun load(key: String) = drafts[key]
 
@@ -402,5 +404,8 @@ private class MemoryDrafts : FormDraftStore {
         if (key.isNotEmpty()) drafts[key] = draft
     }
 
-    override fun clear() = drafts.clear()
+    override fun clear() {
+        drafts.clear()
+        generation++
+    }
 }

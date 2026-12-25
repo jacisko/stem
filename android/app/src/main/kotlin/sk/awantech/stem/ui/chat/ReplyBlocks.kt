@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
 import sk.awantech.stem.core.mdx.ReplyNode
 import sk.awantech.stem.core.mdx.ReplyNodes
+import kotlin.coroutines.CoroutineContext
 
 /** The nodes of the replies shown last, so that one scrolled back into view draws at once. */
 internal class ParsedReplies(private val size: Int) {
@@ -32,37 +33,37 @@ internal class ParsedReplies(private val size: Int) {
 private val shownReplies = ParsedReplies(100)
 
 /**
- * Parses each of [contents] on [on] and hands the nodes to [show] on the
- * collecting thread. A reply that streams in changes faster than it parses:
- * what arrives meanwhile is skipped, all but the newest.
+ * Parses each of [contents] on [on] and hands the nodes to [show] on [main], where [cache] is
+ * read and written too: Compose state and the cache belong to the main thread, whatever thread
+ * the caller resumes on. A reply that streams in changes faster than it parses: what arrives
+ * meanwhile is skipped, all but the newest.
  */
 internal suspend fun parseReplies(
     contents: Flow<String>,
     cache: ParsedReplies,
     on: CoroutineDispatcher = Dispatchers.Default,
     parse: (String) -> List<ReplyNode> = ReplyNodes::of,
+    main: CoroutineContext = Dispatchers.Main.immediate,
     show: (List<ReplyNode>) -> Unit,
-) {
+) = withContext(main) {
     contents.conflate().collect { content ->
         show(cache[content] ?: withContext(on) { parse(content) }.also { cache[content] = it })
     }
 }
 
-/**
- * The nodes of each of [contents], parsed on [on] where [cache] does not have them yet. Called on
- * the thread that owns [cache].
- */
+/** The nodes of each of [contents], parsed on [on] where [cache], used on [main] only, does not have them yet. */
 internal suspend fun parsedAll(
     contents: Set<String>,
     cache: ParsedReplies = shownReplies,
     on: CoroutineDispatcher = Dispatchers.Default,
     parse: (String) -> List<ReplyNode> = ReplyNodes::of,
-): Map<String, List<ReplyNode>> {
+    main: CoroutineContext = Dispatchers.Main.immediate,
+): Map<String, List<ReplyNode>> = withContext(main) {
     val known = contents.associateWith { cache[it] }
     val missing = known.filterValues { it == null }.keys
     val parsed = if (missing.isEmpty()) emptyMap() else withContext(on) { missing.associateWith(parse) }
     parsed.forEach { (content, nodes) -> cache[content] = nodes }
-    return known.mapValues { (content, nodes) -> nodes ?: parsed.getValue(content) }
+    known.mapValues { (content, nodes) -> nodes ?: parsed.getValue(content) }
 }
 
 /**

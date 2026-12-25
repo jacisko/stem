@@ -32,16 +32,6 @@ import sk.awantech.stem.core.compose.ComposerSettings
 import sk.awantech.stem.core.compose.currentModel
 import sk.awantech.stem.core.wire.ModelSummary
 
-/**
- * The model the next message goes with. It takes [choices] and [models] as values, so that
- * the caller observes them and is drawn again after a pick.
- */
-@Composable
-internal fun shownModel(settings: ComposerSettings, choices: ComposerChoices, models: List<ModelSummary>): ModelSummary? {
-    val server by settings.serverSettings.collectAsStateWithLifecycle()
-    return currentModel(choices, models, server?.defaults?.model)
-}
-
 /** The effort the next message goes with: the picked one if [model] offers it, else the model's own. */
 internal fun shownEffort(choices: ComposerChoices, model: ModelSummary): String? =
     choices.effort?.takeIf { it in model.supportedEfforts } ?: model.defaultEffort
@@ -73,7 +63,7 @@ fun ComposerControls(
     val models by settings.models.collectAsStateWithLifecycle()
     val choices by settings.choices.collectAsStateWithLifecycle()
     val webSearch by settings.webSearch.collectAsStateWithLifecycle()
-    val model = shownModel(settings, choices, models)
+    val model = currentModel(choices, models)
     var sheet by rememberSaveable { mutableStateOf(false) }
 
     Row(

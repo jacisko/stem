@@ -13,6 +13,7 @@ class LiveFormDraftsTest {
     private class CountingStore : FormDraftStore {
         val saved = mutableMapOf<String, FormDraft>()
         var writes = 0
+        override var generation = 0
 
         override fun load(key: String) = saved[key]
 
@@ -21,7 +22,10 @@ class LiveFormDraftsTest {
             saved[key] = draft
         }
 
-        override fun clear() = saved.clear()
+        override fun clear() {
+            saved.clear()
+            generation++
+        }
     }
 
     private fun typed(text: String) = FormDraft(values = mapOf("f" to listOf(text)))
@@ -51,5 +55,38 @@ class LiveFormDraftsTest {
         // Nothing is left to write after the flush.
         drafts.flush()
         assertEquals(2, store.writes)
+    }
+
+    @Test fun typingHeldWhenTheStoreIsClearedIsNotFlushedIntoIt() = runBlocking {
+        val store = CountingStore()
+        val drafts = LiveFormDrafts(store, this, typingDelayMs = 10_000)
+        drafts.type("k", typed("half"))
+
+        // An unpair clears the store under a screen that is still open.
+        store.clear()
+        drafts.flush()
+        assertNull(store.load("k"))
+        assertEquals(0, store.writes)
+
+        // Nor anything that screen picks after it.
+        drafts.save("pick", typed("late"))
+        assertNull(store.load("pick"))
+
+        // A screen opened after the clear writes as before.
+        val next = LiveFormDrafts(store, this, typingDelayMs = 10_000)
+        next.type("k2", typed("new"))
+        next.flush()
+        assertEquals(typed("new"), store.load("k2"))
+    }
+
+    @Test fun typingHeldWhenTheStoreIsClearedIsNotWrittenOnceItPauses() = runBlocking {
+        val store = CountingStore()
+        val drafts = LiveFormDrafts(store, this, typingDelayMs = 50)
+        drafts.type("k", typed("half"))
+
+        store.clear()
+        delay(150)
+        assertNull(store.load("k"))
+        assertEquals(0, store.writes)
     }
 }

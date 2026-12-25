@@ -68,6 +68,7 @@ import sk.awantech.stem.ui.chat.Composer
 import sk.awantech.stem.ui.chat.ComposerAttachTest
 import sk.awantech.stem.ui.chat.DraftField
 import sk.awantech.stem.ui.chat.MessageRow
+import sk.awantech.stem.ui.chat.barForms
 import sk.awantech.stem.ui.chat.SendNotice
 import sk.awantech.stem.ui.chat.formsInChat
 import sk.awantech.stem.ui.chat.messageRows
@@ -240,6 +241,39 @@ class InteractiveTest {
         rule.runOnIdle {
             assertEquals(listOf("Second trip\n- When?: May\n- Who comes?: (skipped)"), sent)
             assertTrue(store.load(forms[1].form.draftKey)!!.sent)
+        }
+    }
+
+    @Test fun formsInAClosedCollapsibleOrAnotherTabJoinTheBarOnceShown() {
+        val content = "<Collapsible title=\"More\">\n${form("Folded")}\n</Collapsible>\n\n" +
+            "<Tabs>\n<Tab label=\"One\">\nNothing to answer.\n</Tab>\n<Tab label=\"Two\">\n${form("Tabbed")}\n</Tab>\n</Tabs>"
+        val messages = listOf(ChatMessage("m1", "assistant", content, turnId = "a"))
+        val forms = formsInChat("t1", messages) { ReplyNodes.of(it.content) }
+        val store = FileFormDrafts(File(folder.newFolder("forms"), "form-drafts.json"))
+        var shown by mutableStateOf(emptySet<String>())
+        val onFormShown: (String) -> Unit = { key -> shown = shown + key }
+        rule.setContent {
+            val drafts = remember { LiveFormDrafts(store, scope()) }
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                ReplyView(ReplyNodes.of(content), context(drafts = drafts, key = "a").copy(onFormShown = onFormShown))
+                MdxAnswerBar(activeForm(barForms(forms, shown).map { it.form }) { drafts.load(it) }, drafts, false, send) {}
+            }
+        }
+        // Neither form can be seen, so the bar has nothing to answer.
+        rule.onNodeWithText(string(R.string.form_send_all)).assertDoesNotExist()
+
+        rule.onNodeWithText("More").performClick()
+        rule.onNodeWithText("Folded").assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.form_send_all)).assertIsDisplayed()
+        rule.runOnIdle { assertEquals(listOf(forms[0].form.draftKey), shown.toList()) }
+
+        // The newest form joins once its tab is open, and stays after the section closes again.
+        rule.onNodeWithText("Two").performClick()
+        rule.onNodeWithText("More").performClick()
+        rule.onNodeWithText("Folded").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(forms.map { it.form.draftKey }.toSet(), shown)
+            assertEquals(forms[1].form, activeForm(barForms(forms, shown).map { it.form }) { store.load(it) })
         }
     }
 

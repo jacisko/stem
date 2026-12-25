@@ -293,8 +293,14 @@ private fun ChatContent(
         val nodes = parsedAll(messages.filter { "<Form" in it.content }.mapTo(mutableSetOf()) { it.content })
         value = formsInChat(threadId, messages) { nodes[it.content].orEmpty() }
     }
+    // Draft keys of the forms drawn so far, kept with the screen: a form in a closed section or
+    // another tab joins the answer bar once opened, also when it has since scrolled away.
+    var shownForms by rememberSaveable(stateSaver = listSaver<Set<String>, String>({ it.toList() }, { it.toSet() })) {
+        mutableStateOf(emptySet())
+    }
+    val formShown: (String) -> Unit = remember { { key -> if (key !in shownForms) shownForms = shownForms + key } }
     // The forms in chat order, as the newest unsent one is the last of them.
-    val active = activeForm(forms.map { it.form }) { liveDrafts.load(it) }
+    val active = activeForm(barForms(forms, shownForms).map { it.form }) { liveDrafts.load(it) }
     var flashed by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(flashed) {
         if (flashed == null) return@LaunchedEffect
@@ -367,6 +373,7 @@ private fun ChatContent(
                             messageKey = stableMessageId(message),
                             onAsk = ask,
                             flashed = flashed,
+                            onFormShown = formShown,
                         )
                         MessageRow(message, context) { parsedReplies++ }
                     }

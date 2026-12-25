@@ -159,6 +159,7 @@ internal fun MdxForm(form: FormInMessage, drafts: LiveFormDrafts, context: Reply
     val locked = draft.sent
     // The answer bar's reveal outlines the form for a moment.
     val flash by animateFloatAsState(if (context.flashed == key) 1f else 0f, tween(400))
+    LaunchedEffect(key) { context.onFormShown(key) }
 
     Column(
         Modifier.alpha(if (locked) 0.75f else 1f).card(MaterialTheme.colorScheme.primary.copy(alpha = flash)),

@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import sk.awantech.stem.R
 import sk.awantech.stem.core.compose.ComposerSettings
+import sk.awantech.stem.core.compose.currentModel
 import sk.awantech.stem.core.wire.ModelSummary
 
 /** The models that match [query], by provider, both in the order the server lists them. */
@@ -61,7 +62,7 @@ private const val COMPACT_HEIGHT_DP = 480
 fun ModelSheet(settings: ComposerSettings, onDismiss: () -> Unit) {
     val models by settings.models.collectAsStateWithLifecycle()
     val choices by settings.choices.collectAsStateWithLifecycle()
-    val current = shownModel(settings, choices, models)
+    val current = currentModel(choices, models)
     var query by rememberSaveable { mutableStateOf("") }
     // A phone held sideways has too little height for a half-open sheet to reach the models, so
     // there it opens fully, as an iPhone sheet fills the screen in compact height.

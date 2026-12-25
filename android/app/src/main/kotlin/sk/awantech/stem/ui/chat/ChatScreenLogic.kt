@@ -61,8 +61,11 @@ internal fun stableMessageId(message: ChatMessage): String = stableTurnId(messag
 internal fun latestReplyId(messages: List<ChatMessage>, busy: Boolean): String? =
     if (busy) null else messages.lastOrNull { it.role != "system" }?.takeIf { it.role != "user" }?.id
 
-/** A form of the chat and the index of its message. */
-internal data class ChatForm(val row: Int, val form: FormInMessage)
+/**
+ * A form of the chat and the index of its message. A [folded] form sits in a Collapsible, which
+ * starts closed, or in a Tab other than the first, so the reply does not show it until opened.
+ */
+internal data class ChatForm(val row: Int, val form: FormInMessage, val folded: Boolean)
 
 /**
  * The forms of the replies in [messages], in chat order and, within a reply, in the order they are
@@ -76,20 +79,28 @@ internal fun formsInChat(
 ): List<ChatForm> = messages.withIndex().flatMap { (row, message) ->
     if (message.role == "user" || message.role == "system") return@flatMap emptyList()
     val key = stableMessageId(message)
-    forms(nodesOf(message)).map { ChatForm(row, FormInMessage(threadId, key, it)) }
+    forms(nodesOf(message), folded = false).map { (spec, folded) -> ChatForm(row, FormInMessage(threadId, key, spec), folded) }
 }
 
-private fun forms(nodes: List<ReplyNode>): List<ComponentSpec.Form> = nodes.flatMap { node ->
+private fun forms(nodes: List<ReplyNode>, folded: Boolean): List<Pair<ComponentSpec.Form, Boolean>> = nodes.flatMap { node ->
     when (val spec = (node as? ReplyNode.Component)?.spec) {
-        is ComponentSpec.Form -> listOf(spec)
-        is ComponentSpec.Callout -> forms(spec.children)
-        is ComponentSpec.Steps -> forms(spec.children)
-        is ComponentSpec.Tabs -> spec.tabs.flatMap { forms(it.children) }
-        is ComponentSpec.Collapsible -> forms(spec.children)
-        is ComponentSpec.Children -> forms(spec.children)
+        is ComponentSpec.Form -> listOf(spec to folded)
+        is ComponentSpec.Callout -> forms(spec.children, folded)
+        is ComponentSpec.Steps -> forms(spec.children, folded)
+        is ComponentSpec.Tabs -> spec.tabs.withIndex().flatMap { (i, tab) -> forms(tab.children, folded || i > 0) }
+        is ComponentSpec.Collapsible -> forms(spec.children, folded = true)
+        is ComponentSpec.Children -> forms(spec.children, folded)
         else -> emptyList()
     }
 }
+
+/**
+ * The forms the answer bar can answer: each one a reply shows as it draws, and each folded one
+ * that has been drawn since, by [FormInMessage.draftKey] in [shown]. A form joins the bar once the
+ * user could see it, and stays when its section is closed again.
+ */
+internal fun barForms(forms: List<ChatForm>, shown: Set<String>): List<ChatForm> =
+    forms.filter { !it.folded || it.form.draftKey in shown }
 
 /** Whether the list is close enough to its end to keep following what arrives there. */
 internal fun nearEnd(lastIndex: Int, lastBottom: Int, total: Int, viewportEnd: Int, slack: Int): Boolean =

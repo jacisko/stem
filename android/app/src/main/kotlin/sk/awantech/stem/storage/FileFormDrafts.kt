@@ -33,7 +33,11 @@ class FileFormDrafts(private val file: File, private val log: EventLog? = null) 
         }
     }
 
+    override var generation = 0
+        private set
+
     override fun clear() {
+        generation++
         drafts.clear()
         AtomicFiles.delete(file)
         // A copy set aside as unreadable still holds typed answers.

@@ -13,48 +13,48 @@ class TurnSettingsTest {
     private val all = listOf(a, b, c)
 
     @Test fun savedModelUsedWhenListed() {
-        assertEquals("c", currentModel(ComposerChoices(model = "c"), all, serverDefault = "a")?.id)
+        assertEquals("c", currentModel(ComposerChoices(model = "c"), all)?.id)
     }
 
     @Test fun savedModelMissingUsesDefault() {
-        assertEquals("b", currentModel(ComposerChoices(model = "gone"), all, serverDefault = null)?.id)
-        assertEquals("b", turnSettings(ComposerChoices(model = "gone"), all, null, newChat = false).model)
+        assertEquals("b", currentModel(ComposerChoices(model = "gone"), all)?.id)
+        assertEquals("b", turnSettings(ComposerChoices(model = "gone"), all, newChat = false).model)
     }
 
     @Test fun noDefaultUsesFirst() {
-        assertEquals("a", currentModel(ComposerChoices(), listOf(a, c), serverDefault = "gone")?.id)
-        assertNull(currentModel(ComposerChoices(), emptyList(), serverDefault = "a"))
+        assertEquals("a", currentModel(ComposerChoices(), listOf(a, c))?.id)
+        assertNull(currentModel(ComposerChoices(), emptyList()))
     }
 
-    @Test fun serverDefaultUsedWhenNothingSaved() {
-        assertEquals("c", currentModel(ComposerChoices(), all, serverDefault = "c")?.id)
-        assertEquals("c", currentModel(ComposerChoices(model = "gone"), all, serverDefault = "c")?.id)
+    @Test fun flaggedDefaultUsedWhenNothingSaved() {
+        assertEquals("b", currentModel(ComposerChoices(), all)?.id)
+        assertEquals("b", currentModel(ComposerChoices(model = "gone"), all)?.id)
     }
 
     @Test fun unofferedEffortIsNull() {
-        assertNull(turnSettings(ComposerChoices(model = "a", effort = "max"), all, null, newChat = false).effort)
+        assertNull(turnSettings(ComposerChoices(model = "a", effort = "max"), all, newChat = false).effort)
     }
 
     @Test fun offeredEffortKept() {
-        assertEquals("low", turnSettings(ComposerChoices(model = "a", effort = "low"), all, null, newChat = false).effort)
+        assertEquals("low", turnSettings(ComposerChoices(model = "a", effort = "low"), all, newChat = false).effort)
     }
 
     @Test fun effortKeptWhileNoModelsAreKnown() {
         assertEquals(
             TurnSettings(model = null, effort = "low", serviceTier = null),
-            turnSettings(ComposerChoices("a", "low", fast = true), emptyList(), null, newChat = false),
+            turnSettings(ComposerChoices("a", "low", fast = true), emptyList(), newChat = false),
         )
     }
 
     @Test fun fastOnlyWithFastModel() {
-        assertNull(turnSettings(ComposerChoices(model = "a", fast = true), all, null, newChat = false).serviceTier)
-        assertEquals("priority", turnSettings(ComposerChoices(model = "c", fast = true), all, null, newChat = false).serviceTier)
-        assertNull(turnSettings(ComposerChoices(model = "c", fast = false), all, null, newChat = false).serviceTier)
+        assertNull(turnSettings(ComposerChoices(model = "a", fast = true), all, newChat = false).serviceTier)
+        assertEquals("priority", turnSettings(ComposerChoices(model = "c", fast = true), all, newChat = false).serviceTier)
+        assertNull(turnSettings(ComposerChoices(model = "c", fast = false), all, newChat = false).serviceTier)
     }
 
     @Test fun newChatCarriesFormat() {
-        assertEquals("mdx", turnSettings(ComposerChoices(), all, null, newChat = true).format)
-        assertEquals("md", turnSettings(ComposerChoices(newChatFormat = "md"), all, null, newChat = true).format)
-        assertNull(turnSettings(ComposerChoices(newChatFormat = "md"), all, null, newChat = false).format)
+        assertEquals("mdx", turnSettings(ComposerChoices(), all, newChat = true).format)
+        assertEquals("md", turnSettings(ComposerChoices(newChatFormat = "md"), all, newChat = true).format)
+        assertNull(turnSettings(ComposerChoices(newChatFormat = "md"), all, newChat = false).format)
     }
 }

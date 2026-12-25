@@ -177,4 +177,24 @@ class ChatScreenLogicTest {
         assertEquals(sentKey, after.single().form.draftKey)
         assertNull(activeForm(after.map { it.form }) { drafts[it] })
     }
+
+    @Test fun formsInAClosedCollapsibleOrALaterTabWaitUntilShown() {
+        fun form(prompt: String) = "<Form prompt=\"$prompt\">\n<Field name=\"f\" label=\"F\" />\n</Form>"
+        val content = form("Open") +
+            "\n\n<Collapsible title=\"More\">\n<Callout>\n" + form("Folded") + "\n</Callout>\n</Collapsible>" +
+            "\n\n<Tabs>\n<Tab label=\"One\">\n" + form("First tab") + "\n</Tab>\n" +
+            "<Tab label=\"Two\">\n" + form("Second tab") + "\n</Tab>\n</Tabs>"
+        val forms = formsInChat("th", listOf(ChatMessage("m1", "assistant", content, turnId = "t"))) {
+            ReplyNodes.of(it.content)
+        }
+        assertEquals(listOf("Open", "Folded", "First tab", "Second tab"), forms.map { it.form.spec.prompt })
+        assertEquals(listOf(false, true, false, true), forms.map { it.folded })
+
+        assertEquals(listOf("Open", "First tab"), barForms(forms, emptySet()).map { it.form.spec.prompt })
+        // Once drawn, a form stays with the bar, also after its section is closed again.
+        assertEquals(
+            listOf("Open", "First tab", "Second tab"),
+            barForms(forms, setOf(forms[3].form.draftKey)).map { it.form.spec.prompt },
+        )
+    }
 }

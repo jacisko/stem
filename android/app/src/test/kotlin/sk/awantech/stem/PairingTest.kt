@@ -47,6 +47,8 @@ import sk.awantech.stem.storage.FileComposerPrefs
 import sk.awantech.stem.storage.FileFormDrafts
 import sk.awantech.stem.storage.FileDraftStore
 import sk.awantech.stem.storage.FileSendRecordStore
+import sk.awantech.stem.ui.mdx.DiagramOutcome
+import sk.awantech.stem.ui.mdx.DiagramOutcomes
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -447,6 +449,21 @@ class PairingTest {
         pairing.unpair()
 
         assertNull(formDrafts.load("k"))
+    }
+
+    @Test
+    fun diagramOutcomesClearedOnUnpairAndSwitch() = onThread {
+        val pairing = pairing()
+        pairing.connect(a.url, "good-code")
+        val key = DiagramOutcomes.Key("graph TD\nA-->B", 300, dark = false)
+        DiagramOutcomes[key] = DiagramOutcome.Drawn(120)
+
+        assertNull(pairing.connect(b.url, "good-code"))
+        assertNull(DiagramOutcomes[key])
+
+        DiagramOutcomes[key] = DiagramOutcome.Failed
+        pairing.unpair()
+        assertNull(DiagramOutcomes[key])
     }
 
     @Test

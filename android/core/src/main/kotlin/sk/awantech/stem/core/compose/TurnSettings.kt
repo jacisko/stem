@@ -27,20 +27,18 @@ data class ComposerChoices(
     val newChatFormat: String = DEFAULT_CHAT_FORMAT,
 )
 
-/** The saved model if the server lists it, else the server's default, else the first. */
-fun currentModel(choices: ComposerChoices, models: List<ModelSummary>, serverDefault: String?): ModelSummary? =
+/** The saved model if the server lists it, else the one the list marks as default, else the first. */
+fun currentModel(choices: ComposerChoices, models: List<ModelSummary>): ModelSummary? =
     models.firstOrNull { it.id == choices.model }
-        ?: models.firstOrNull { it.id == serverDefault }
         ?: models.firstOrNull { it.isDefault }
         ?: models.firstOrNull()
 
 fun turnSettings(
     choices: ComposerChoices,
     models: List<ModelSummary>,
-    serverDefault: String?,
     newChat: Boolean,
 ): TurnSettings {
-    val model = currentModel(choices, models, serverDefault)
+    val model = currentModel(choices, models)
     return TurnSettings(
         model = model?.id,
         // With no model list yet there is nothing to check the effort against.

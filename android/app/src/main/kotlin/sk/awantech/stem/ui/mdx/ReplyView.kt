@@ -41,6 +41,8 @@ data class ReplyContext(
     val onAsk: (String) -> Unit = {},
     /** The draft key of the form the answer bar has just revealed. */
     val flashed: String? = null,
+    /** A form has been drawn, with its draft key: one in a closed section or another tab joins the answer bar then. */
+    val onFormShown: (String) -> Unit = {},
 ) {
     fun form(spec: ComponentSpec.Form): FormInMessage? =
         if (threadId != null && messageKey != null) FormInMessage(threadId, messageKey, spec) else null

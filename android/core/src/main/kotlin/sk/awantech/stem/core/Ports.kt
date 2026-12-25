@@ -39,6 +39,9 @@ interface FormDraftStore {
     fun save(key: String, draft: FormDraft)
 
     fun clear()
+
+    /** Counted up by each [clear], so that a writer can tell the store was cleared under it. */
+    val generation: Int
 }
 
 /** Unsent messages, one per key. */

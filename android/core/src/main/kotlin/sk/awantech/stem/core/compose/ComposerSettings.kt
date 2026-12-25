@@ -107,7 +107,7 @@ class ComposerSettings(
     }
 
     fun turn(newChat: Boolean): TurnSettings =
-        turnSettings(_choices.value, _models.value, serverSettings.value?.defaults?.model, newChat)
+        turnSettings(_choices.value, _models.value, newChat)
 
     private fun heardWebSearch(on: Boolean) {
         serverWebSearch = on

@@ -33,6 +33,7 @@ import sk.awantech.stem.core.mdx.FormDraft
 import sk.awantech.stem.core.mdx.ReplyNodes
 import sk.awantech.stem.core.mdx.activeForm
 import sk.awantech.stem.core.wire.ChatMessage
+import sk.awantech.stem.ui.chat.barForms
 import sk.awantech.stem.ui.chat.formsInChat
 import sk.awantech.stem.ui.theme.StemTheme
 
@@ -85,7 +86,8 @@ private fun MdxGallery(only: String?, stream: Boolean) {
         lastSubmit = text
         "gallery-send"
     }
-    val forms = formsInChat(THREAD, messages) { nodes.getValue(it.id) }.map { it.form }
+    var shownForms by remember { mutableStateOf(emptySet<String>()) }
+    val forms = barForms(formsInChat(THREAD, messages) { nodes.getValue(it.id) }, shownForms).map { it.form }
     val active = activeForm(forms, drafts::load)
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -111,6 +113,7 @@ private fun MdxGallery(only: String?, stream: Boolean) {
                         formDrafts = drafts,
                         messageKey = message.id,
                         onAsk = { lastSubmit = "About “$it”: " },
+                        onFormShown = { if (it !in shownForms) shownForms = shownForms + it },
                     )
                     ReplyView(nodes.getValue(message.id), context)
                 }
@@ -133,6 +136,8 @@ private fun MdxGallery(only: String?, stream: Boolean) {
 /** Gallery answers last as long as the screen. */
 private class MemoryFormDrafts : FormDraftStore {
     private val drafts = mutableMapOf<String, FormDraft>()
+    override var generation = 0
+        private set
 
     override fun load(key: String): FormDraft? = drafts[key]
 
@@ -140,7 +145,10 @@ private class MemoryFormDrafts : FormDraftStore {
         if (key.isNotEmpty()) drafts[key] = draft
     }
 
-    override fun clear() = drafts.clear()
+    override fun clear() {
+        drafts.clear()
+        generation++
+    }
 }
 
 /** The iPhone gallery's samples (ios/Stem/Markdown/MdxGallery.swift), as written there. */

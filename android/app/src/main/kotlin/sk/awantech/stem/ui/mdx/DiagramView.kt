@@ -14,6 +14,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -46,7 +47,6 @@ import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
@@ -145,23 +145,30 @@ internal sealed interface DiagramOutcome {
 }
 
 /**
- * Every diagram drawn or failed in this process, so a chat opened again keeps its heights and does
- * not retry a diagram that crashed the renderer.
+ * The newest [MAX] diagrams drawn or failed in this process, so a chat opened again keeps its
+ * heights and does not retry a diagram that crashed the renderer. Holds diagram source, so it is
+ * cleared when the pairing goes.
  */
 internal object DiagramOutcomes {
     data class Key(val source: String, val widthDp: Int, val dark: Boolean)
 
-    private val outcomes = ConcurrentHashMap<Key, DiagramOutcome>()
+    private const val MAX = 200
 
-    operator fun get(key: Key): DiagramOutcome? = outcomes[key]
-
-    operator fun set(key: Key, outcome: DiagramOutcome) {
-        outcomes[key] = outcome
+    /** Access order, so the diagrams looked at last are the ones kept. */
+    private val outcomes = object : LinkedHashMap<Key, DiagramOutcome>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<Key, DiagramOutcome>) = size > MAX
     }
 
-    fun snapshot(): Map<Key, DiagramOutcome> = outcomes.toMap()
+    operator fun get(key: Key): DiagramOutcome? = synchronized(outcomes) { outcomes[key] }
 
-    fun clear() = outcomes.clear()
+    operator fun set(key: Key, outcome: DiagramOutcome) {
+        synchronized(outcomes) { outcomes[key] = outcome }
+    }
+
+    @VisibleForTesting
+    fun snapshot(): Map<Key, DiagramOutcome> = synchronized(outcomes) { outcomes.toMap() }
+
+    fun clear() = synchronized(outcomes) { outcomes.clear() }
 }
 
 /**
