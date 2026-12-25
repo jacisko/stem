@@ -32,7 +32,7 @@ import sk.awantech.stem.storage.KeystoreCredentialStore
 import sk.awantech.stem.ui.chat.NEW_CHAT_DRAFT
 import java.io.File
 
-/** Shares into the real activity. The paired server need not exist: nothing is sent. */
+/** Shares into the real activity. No server is needed: nothing is sent. */
 @RunWith(AndroidJUnit4::class)
 class ShareTest {
     @get:Rule val rule = createEmptyComposeRule()
@@ -204,7 +204,9 @@ class ShareTest {
     }
 
     private fun pair() {
-        KeystoreCredentialStore(context).save(Credentials("http://127.0.0.1:18099", "share-test", "share-test"))
+        // A name that never resolves, so that no server or port forward on the phone can answer. An
+        // unreachable server keeps the pairing; one that refuses the made-up token would end it.
+        KeystoreCredentialStore(context).save(Credentials("https://stem.invalid", "share-test", "share-test"))
     }
 
     /** The app reads its pairing and open screens when it starts, which was before this test. */

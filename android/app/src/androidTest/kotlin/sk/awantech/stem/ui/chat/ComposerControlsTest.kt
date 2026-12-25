@@ -118,6 +118,19 @@ class ComposerControlsTest {
 
     @After fun stop() = scope.cancel()
 
+    /** The screen stays turned after a test's activity is gone, and the next test would start sideways. */
+    @After fun standUpright() {
+        if (rule.activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) return
+        turn(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+    }
+
+    private fun turn(requested: Int, expected: Int) {
+        rule.activityRule.scenario.onActivity { it.requestedOrientation = requested }
+        rule.waitUntil(10_000) { rule.activity.resources.configuration.orientation == expected }
+    }
+
+    private fun turnSideways() = turn(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+
     private fun settings(defaultModel: String): ComposerSettings {
         val composer = ComposerSettings(
             StemClient(
@@ -167,8 +180,7 @@ class ComposerControlsTest {
     }
 
     @Test fun sheetShowsModelsWhenHeldSideways() {
-        rule.activityRule.scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
-        rule.waitUntil(10_000) { rule.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+        turnSideways()
         show(settings("a"))
         rule.onNodeWithText("Model A").performClick()
         rule.onNodeWithText("Alpha").assertIsDisplayed()
@@ -202,14 +214,12 @@ class ComposerControlsTest {
             // Half-open: the end of the list is below the screen.
             rule.onNodeWithText("Extra 6").assertIsNotDisplayed()
 
-            rule.activityRule.scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
-            rule.waitUntil(10_000) { rule.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+            turnSideways()
             rule.waitUntil(10_000) { rule.onAllNodesWithText("Alpha").fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithText("Alpha").assertIsDisplayed()
 
             // And back: the sheet, open in full when sideways, opens again when held upright.
-            rule.activityRule.scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
-            rule.waitUntil(10_000) { rule.activity.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
+            turn(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
             rule.waitUntil(10_000) { rule.onAllNodesWithText("Alpha").fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithText("Alpha").assertIsDisplayed()
         } finally {
