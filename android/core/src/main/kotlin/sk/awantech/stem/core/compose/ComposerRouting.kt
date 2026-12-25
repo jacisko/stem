@@ -6,7 +6,7 @@ data class ComposerInputs(
     /** The server can queue a message behind the running reply, and the chat has a thread. */
     val canQueue: Boolean,
     val noteMode: Boolean,
-    /** A note, learn or enqueue call is under way. */
+    /** A note, learn, enqueue or steer call is under way. */
     val sending: Boolean,
     /** Something other than whitespace is typed. */
     val hasText: Boolean,

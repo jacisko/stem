@@ -1,5 +1,6 @@
 package sk.awantech.stem.ui.chat
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -263,5 +264,152 @@ class DraftFieldTest {
         assertTrue(field.prefix("About “Where”: "))
         assertEquals("About “Where”: is it far?", field.draft.text)
         assertEquals(caret + 2, field.caretToEnd)
+    }
+
+    @Test fun sendAsyncClearsFieldKeepingChoices() = runBlocking {
+        val field = field("chat:new")
+        field.add(listOf(file("a")))
+        field.edit(" hello \n")
+        field.setPersona("p1")
+        field.setPrivate(true)
+        val before = field.draft.id
+        var sent: Draft? = null
+        var during: Draft? = null
+        assertTrue(
+            field.sendAsync {
+                sent = it
+                during = field.draft
+                true
+            },
+        )
+        assertEquals(Draft(before, "hello", files = listOf(file("a")), personaId = "p1", isPrivate = true), sent)
+        assertNotEquals(before, during?.id)
+        assertEquals(Draft(field.draft.id, personaId = "p1", isPrivate = true), field.draft)
+        assertEquals(during, field.draft)
+        assertNull(store.load("chat:new"))
+    }
+
+    @Test fun sendAsyncFalseRestoresInFrontOfTypedMeanwhile() = runBlocking {
+        val field = field()
+        field.add(listOf(file("sent")))
+        field.edit("a")
+        assertTrue(
+            !field.sendAsync {
+                field.add(listOf(file("new")))
+                field.edit("b")
+                false
+            },
+        )
+        assertEquals("a\nb", field.draft.text)
+        assertEquals(listOf(file("sent"), file("new")), field.draft.files)
+        assertEquals(field.draft, store.load("chat:t1"))
+    }
+
+    @Test fun sendAsyncFailureWithNothingTypedRestoresTheDraftAsTyped() = runBlocking {
+        val field = field("chat:new")
+        field.edit("a\n")
+        field.setPersona("p1")
+        field.setPrivate(true)
+        val taken = field.draft.id
+        assertFalse(field.sendAsync { false })
+        assertEquals(
+            Draft(field.draft.id, "a\n", "queue:$taken", personaId = "p1", isPrivate = true),
+            field.draft,
+        )
+        assertEquals(field.draft, store.load("chat:new"))
+    }
+
+    @Test fun sendAsyncFailureRestoresIntoStoreAfterFieldGone() = runBlocking {
+        val gone = field()
+        gone.edit("a")
+        assertFalse(
+            gone.sendAsync {
+                field().edit("b")
+                false
+            },
+        )
+        assertEquals("a\nb", store.load("chat:t1")?.text)
+    }
+
+    @Test fun reopenedFieldAdoptsFailedEnqueue() = runBlocking {
+        val gone = field()
+        gone.edit("a")
+        val taken = gone.draft.id
+        var reopened: DraftField? = null
+        assertFalse(
+            gone.sendAsync {
+                reopened = field().apply { edit("b") }
+                false
+            },
+        )
+        val field = reopened!!
+        field.adoptRestored(emptySet())
+        assertEquals("a\nb", field.draft.text)
+        assertEquals("queue:$taken", field.draft.restoredFromTurnId)
+        field.edit("a\nbc")
+        assertEquals("a\nbc", store.load("chat:t1")?.text)
+    }
+
+    @Test fun sendAsyncFailureLeavesAFieldThatMovedOn() = runBlocking {
+        val field = field("chat:new")
+        field.edit("a")
+        assertFalse(
+            field.sendAsync {
+                field.moveTo("chat:t9")
+                false
+            },
+        )
+        assertEquals("a", store.load("chat:new")?.text)
+        assertEquals("", field.draft.text)
+    }
+
+    @Test fun sendAsyncFailureDoesNotDoubleTextThatCouldNotBeTakenOut() = runBlocking {
+        store.save("chat:t1", Draft("a", "once"))
+        val field = field(drafts = failingSaves())
+        assertFalse(field.sendAsync { false })
+        assertEquals("once", field.draft.text)
+    }
+
+    @Test fun sendAsyncSkipsEmptyAndOverLimit() = runBlocking {
+        val field = field()
+        var calls = 0
+        field.edit(" \n")
+        assertFalse(field.sendAsync { calls++ >= 0 })
+        val files = (1..11).map { file("f$it") }
+        field.add(files)
+        assertFalse(field.sendAsync { calls++ >= 0 })
+        assertEquals(0, calls)
+        assertEquals(files, field.draft.files)
+    }
+
+    @Test fun appendAfterOnEmptyGivesTakenText() {
+        val field = field()
+        field.edit("  ")
+        val caret = field.caretToEnd
+        assertTrue(field.appendAfter("q"))
+        assertEquals("q", field.draft.text)
+        assertEquals("q", store.load("chat:t1")?.text)
+        assertEquals(caret + 1, field.caretToEnd)
+    }
+
+    @Test fun reopenedFieldAdoptsStopText() {
+        val gone = field()
+        gone.edit("a")
+        val reopened = field()
+        reopened.edit("b")
+        assertTrue(gone.appendAfter("q"))
+        assertEquals("b\n\nq", gone.draft.text)
+        reopened.adoptRestored(emptySet())
+        assertEquals("b\n\nq", reopened.draft.text)
+        reopened.edit("b\n\nqc")
+        assertEquals("b\n\nqc", store.load("chat:t1")?.text)
+    }
+
+    @Test fun appendAfterAddsBlankLine() {
+        val field = field()
+        field.edit("d\n")
+        assertTrue(field.appendAfter("q"))
+        assertEquals("d\n\nq", field.draft.text)
+        assertEquals("d\n\nq", store.load("chat:t1")?.text)
     }
 }

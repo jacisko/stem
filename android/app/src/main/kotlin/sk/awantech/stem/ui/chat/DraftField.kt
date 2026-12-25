@@ -69,6 +69,24 @@ internal class DraftField(
         return draft.text.startsWith(text) || edit(text + draft.text)
     }
 
+    /**
+     * Puts [text] after what the chat's draft holds, a blank line between, and has the caret put at the
+     * end. False when the change could not be saved, as for [edit].
+     */
+    fun appendAfter(text: String): Boolean {
+        caretToEnd++
+        // The store, not this field, has the latest text if the chat was left and opened again.
+        val latest = drafts.load(key) ?: draft
+        val current = latest.text.trim()
+        // The new id and the mark make any other field on this chat take it up in [adoptRestored].
+        draft = latest.copy(
+            id = newId(),
+            text = if (current.isEmpty()) text else "$current\n\n$text",
+            restoredFromTurnId = "queue:${latest.id}",
+        )
+        return save()
+    }
+
     /** False when the change could not be saved, as for [edit]. */
     fun add(files: List<AttachedFile>): Boolean = setFiles(draft.files + files)
 
@@ -101,10 +119,45 @@ internal class DraftField(
             draft = typed
             save()
         } else {
-            draft = left ?: Draft(newId(), personaId = typed.personaId, isPrivate = typed.isPrivate)
+            draft = left ?: freshAfter(typed)
         }
         return true
     }
+
+    /**
+     * As [send], for a send that leaves no record in the store: the field empties
+     * at once, and when [onSend] answers false the text and files go back in front
+     * of what the chat's draft holds by then. False when it did not go.
+     */
+    suspend fun sendAsync(onSend: suspend (Draft) -> Boolean): Boolean {
+        val typed = draft
+        if (typed.isEmpty || !fits(typed.files)) return false
+        val sentKey = key
+        draft = freshAfter(typed)
+        save()
+        if (onSend(typed.copy(text = typed.text.trim()))) return true
+        // The store, not this field, has the latest text if the chat was left and opened again.
+        // It still has the taken draft itself if emptying it could not be saved.
+        val since = drafts.load(sentKey)?.takeIf { it.id != typed.id } ?: freshAfter(typed)
+        val merged = mergeInFront(typed.text, typed.files, since)
+        // The new id and the mark make any other field on this chat take it up in [adoptRestored].
+        val restored = since.copy(
+            id = newId(),
+            text = merged.text,
+            files = merged.files,
+            restoredFromTurnId = "queue:${typed.id}",
+        )
+        if (key == sentKey) draft = restored
+        try {
+            drafts.save(sentKey, restored)
+        } catch (_: IOException) {
+            // The field still shows it.
+        }
+        return false
+    }
+
+    /** The empty draft that follows [sent]; the persona and privacy stay. */
+    private fun freshAfter(sent: Draft) = Draft(newId(), personaId = sent.personaId, isPrivate = sent.isPrivate)
 
     /**
      * Shows the text and files a send gave back. A new chat's send returns it to the new

@@ -32,6 +32,10 @@ internal fun problemWords(problem: Problem): Words = when (problem) {
     Problem.NotHttps -> Words(R.string.error_not_https)
     Problem.ApprovalExpired -> Words(R.string.error_approval_expired)
     Problem.PairingNotSaved -> Words(R.string.pair_save_failed)
+    Problem.SteerRefused -> Words(R.string.error_steer_refused)
+    Problem.QueuedAlreadySent -> Words(R.string.error_queued_already_sent)
+    Problem.QueuedFilesNotReturned -> Words(R.string.error_queued_files_not_returned)
+    Problem.NotSavedOnPhone -> Words(R.string.action_not_saved)
 }
 
 /** While pairing, a server that does not answer is most likely Tailscale being off. */

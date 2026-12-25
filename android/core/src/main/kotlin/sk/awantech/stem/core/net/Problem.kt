@@ -22,4 +22,16 @@ sealed interface Problem {
     data object ApprovalExpired : Problem
 
     data object PairingNotSaved : Problem
+
+    /** The running turn did not take a queued message; it stays queued. */
+    data object SteerRefused : Problem
+
+    /** A queued message went out before the edit reached it. */
+    data object QueuedAlreadySent : Problem
+
+    /** Queued messages came back as text only, without their attachments. */
+    data object QueuedFilesNotReturned : Problem
+
+    /** This phone could not store what an action needed to keep. */
+    data object NotSavedOnPhone : Problem
 }

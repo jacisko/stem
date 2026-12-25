@@ -6,8 +6,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import sk.awantech.stem.core.attach.sweep
@@ -37,10 +40,10 @@ class Session(
     records: SendRecordStore,
     cache: ChatListCache,
     clock: Clock,
-    log: EventLog,
+    private val log: EventLog,
     scope: CoroutineScope,
     /** The copies of attached files; without them a send with files is refused. */
-    attachments: AttachmentFiles? = null,
+    private val attachments: AttachmentFiles? = null,
     composerPrefs: ComposerPrefsStore = NoComposerPrefs,
 ) {
     // Every part runs under this job, so that closing the session stops all of them.
@@ -56,11 +59,13 @@ class Session(
     private val sweepCopies: () -> Unit = {
         if (attachments != null) own.launch(Dispatchers.IO) { sweep(attachments, drafts, records, clock.nowMs()) }
     }
+    private val uploader = attachments?.let { FileUploader(client, it, connection, log, pause = { ms -> delay(ms) }) }
+
     val sends = SendManager(
         client, connection, records, drafts, clock, log, own,
         // A healthy stream sends no new snapshot by itself; a reconnect does.
         requestFreshSnapshot = { connection.refresh() },
-        uploader = attachments?.let { FileUploader(client, it, connection, log, pause = { ms -> delay(ms) }) },
+        uploader = uploader,
         afterSettle = sweepCopies,
     )
 
@@ -74,8 +79,17 @@ class Session(
 
     val composer = ComposerSettings(client, composerPrefs, settings, own)
 
-    /** Messages sent while a reply runs can wait on the server instead of the composer refusing them. */
-    val chatQueue: Boolean get() = Channels.CHATS_ENQUEUE in channels.value
+    private val _draftReturns = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /**
+     * Emits when a call that outlives its screen gave text back into a stored draft, so that a
+     * composer opened meanwhile shows it.
+     */
+    val draftReturns: SharedFlow<Unit> = _draftReturns.asSharedFlow()
+
+    fun draftReturned() {
+        _draftReturns.tryEmit(Unit)
+    }
 
     private var started = false
 
@@ -105,8 +119,10 @@ class Session(
 
     fun chat(threadId: String?, folderId: String?): ChatController = ChatController(
         threadId, folderId, client, connection, sends, chats, own,
-        // Until the channels are known the queue is asked for anyway, as the iOS app does.
-        queueAvailable = { chatQueue || channels.value.isEmpty() },
+        channels = channels,
+        uploader = uploader,
+        files = attachments,
+        log = log,
         turnSettings = { composer.turn(it) },
     )
 

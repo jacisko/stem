@@ -2,6 +2,7 @@ package sk.awantech.stem.core
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
@@ -110,6 +111,18 @@ class SessionTest {
         assertEquals(false, ran)
     }
 
+    @Test fun draftReturnsEmitsToCollector() = test { session ->
+        val got = CompletableDeferred<Unit>()
+        coroutineScope {
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                session.draftReturns.first()
+                got.complete(Unit)
+            }
+            session.draftReturned()
+            got.await()
+        }
+    }
+
     private fun serveModels() = server.handle(Channels.BACKEND_LIST_MODELS) {
         StemJson.json.encodeToJsonElement(
             ListSerializer(ModelSummary.serializer()),
@@ -182,5 +195,12 @@ class SessionTest {
         session.connection.foreground()
         session.sends.sends.first { it.singleOrNull() is SendStatus.Accepted }
         assertEquals(1, server.turnsStarted("turn-1"))
+    }
+
+    @Test fun chatControllerGetsSessionChannels() = test { session ->
+        server.channels = listOf(Channels.CHATS_ENQUEUE)
+        session.start()
+        session.channels.first { Channels.CHATS_ENQUEUE in it }
+        assertEquals(true, session.chat("thread-a", null).canQueue.first())
     }
 }

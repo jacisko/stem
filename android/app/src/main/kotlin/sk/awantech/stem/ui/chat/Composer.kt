@@ -22,6 +22,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
@@ -34,13 +36,23 @@ import sk.awantech.stem.R
 import sk.awantech.stem.core.attach.AttachedFile
 import sk.awantech.stem.core.attach.fits
 import sk.awantech.stem.core.chat.Draft
+import sk.awantech.stem.core.compose.ComposerInputs
+import sk.awantech.stem.core.compose.SendAction
+import sk.awantech.stem.core.compose.SendArea
+import sk.awantech.stem.core.compose.canSend
+import sk.awantech.stem.core.compose.route
+import sk.awantech.stem.core.compose.sendArea
 import sk.awantech.stem.ui.components.RoundIconButton
 import java.io.File
 
 /**
  * The text field with "+" and Send, or Stop while a reply runs, over the
  * attachments of [field]. Send goes through [confirmSend], which calls its
- * second argument once the send may go ahead. [onPages] is asked to turn a PDF
+ * second argument once the send may go ahead. While a reply runs and
+ * [canQueue], a queue Send button beside Stop hands the draft to [enqueue]
+ * through [launch], which must outlive the screen; [onDraftReturned] is called
+ * when the draft came back because it was not queued. [hasThread] is whether
+ * the chat has started. [onPages] is asked to turn a PDF
  * into page images. [reloadOn] emits when a send may have given text back;
  * [ownTurns] is as in [DraftField.adoptRestored]. [controls] go under the field.
  * Each change of [focusRequests] focuses the field and opens the keyboard.
@@ -60,8 +72,15 @@ internal fun Composer(
     preview: (AttachedFile) -> File? = { null },
     controls: @Composable () -> Unit = {},
     focusRequests: Int = 0,
+    canQueue: Boolean = false,
+    hasThread: Boolean = false,
+    launch: (suspend () -> Unit) -> Unit = {},
+    enqueue: suspend (Draft) -> Boolean = { false },
+    onDraftReturned: () -> Unit = {},
 ) {
     var failure by remember { mutableStateOf<Int?>(null) }
+    // An enqueue is under way; it outlives this composer when the screen is left.
+    var sending by remember { mutableStateOf(false) }
     LaunchedEffect(field, reloadOn) {
         // Before the next key press, which would save the field over the returned text.
         withContext(Dispatchers.Main.immediate) { reloadOn.collect { field.adoptRestored(ownTurns) } }
@@ -127,23 +146,62 @@ internal fun Composer(
                 ),
                 modifier = Modifier.weight(1f).focusRequester(focus),
             )
-            if (busy) {
-                RoundIconButton(
-                    R.drawable.ic_square,
-                    stringResource(R.string.stop),
-                    onClick = onStop,
-                    filled = MaterialTheme.colorScheme.error,
-                )
-            } else {
-                RoundIconButton(
+            val inputs = ComposerInputs(
+                busy = busy,
+                canQueue = canQueue,
+                noteMode = false,
+                sending = sending,
+                hasText = field.draft.text.isNotBlank(),
+                hasFiles = field.draft.files.isNotEmpty(),
+                hasThread = hasThread,
+            )
+            // A draft over the limits is told about by the chips.
+            val ready = canSend(inputs) && fits(field.draft.files) && field.importing == 0
+            val submit = {
+                when (route(field.draft.text.trim(), inputs, steer = false)) {
+                    SendAction.Enqueue -> confirmSend(field.draft) {
+                        sending = true
+                        launch {
+                            try {
+                                if (!field.sendAsync(enqueue)) onDraftReturned()
+                            } finally {
+                                sending = false
+                            }
+                        }
+                    }
+                    else -> confirmSend(field.draft) {
+                        failure = if (field.send(onSend)) null else R.string.send_not_saved
+                    }
+                }
+            }
+            val area = sendArea(inputs)
+            when (area) {
+                SendArea.Stop, SendArea.StopAndQueue -> {
+                    RoundIconButton(
+                        R.drawable.ic_square,
+                        stringResource(R.string.stop),
+                        onClick = onStop,
+                        filled = MaterialTheme.colorScheme.error,
+                    )
+                    if (area == SendArea.StopAndQueue) {
+                        val hint = stringResource(R.string.queue_message_hint)
+                        RoundIconButton(
+                            R.drawable.ic_arrow_up,
+                            stringResource(R.string.queue_message),
+                            onClick = submit,
+                            modifier = Modifier.semantics { stateDescription = hint },
+                            filled = MaterialTheme.colorScheme.primary,
+                            // The queue takes text only from here.
+                            enabled = ready && !inputs.hasFiles,
+                        )
+                    }
+                }
+                SendArea.Send, SendArea.SaveNote -> RoundIconButton(
                     R.drawable.ic_arrow_up,
                     stringResource(R.string.send),
-                    onClick = {
-                        confirmSend(field.draft) { failure = if (field.send(onSend)) null else R.string.send_not_saved }
-                    },
+                    onClick = submit,
                     filled = MaterialTheme.colorScheme.primary,
-                    // A draft over the limits is told about by the chips.
-                    enabled = !field.draft.isEmpty && fits(field.draft.files) && field.importing == 0,
+                    enabled = ready,
                 )
             }
         }

@@ -78,6 +78,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import sk.awantech.stem.R
 import sk.awantech.stem.attach.Imported
@@ -109,7 +110,6 @@ import sk.awantech.stem.ui.mdx.ReplyContext
 import sk.awantech.stem.ui.problemWords
 import sk.awantech.stem.ui.text
 import java.io.File
-import java.io.IOException
 
 // A new chat keeps its route after the first send, so a known thread means it is no longer empty;
 // without that check a failed reload (offline) would show the empty state in a chat with history.
@@ -175,6 +175,7 @@ private fun ChatContent(
 
     val state by controller.state.collectAsStateWithLifecycle()
     val busy by controller.busy.collectAsStateWithLifecycle()
+    val canQueue by controller.canQueue.collectAsStateWithLifecycle()
     val sends by session.sends.sends.collectAsStateWithLifecycle()
     val approvals by session.approvals.queue.collectAsStateWithLifecycle()
     val status by session.connection.status.collectAsStateWithLifecycle()
@@ -205,6 +206,13 @@ private fun ChatContent(
     // One field for the screen, so that the pickers and the composer change the same draft.
     val field = remember(drafts) { DraftField(draftKey, drafts) }
     LaunchedEffect(field, draftKey) { field.moveTo(draftKey) }
+    val stopper = remember(controller, field) {
+        StopOnce(session::launch, controller::stop) {
+            field.appendAfter(it)
+            session.draftReturned()
+        }
+    }
+    val reloadOn = remember(session) { merge(session.sends.sends, session.draftReturns) }
     val scope = rememberCoroutineScope()
     val resources = LocalResources.current
     val liveDrafts = remember(formDrafts) { LiveFormDrafts(formDrafts, scope) }
@@ -395,13 +403,8 @@ private fun ChatContent(
             notices.forEach { SendNotice(it, session.sends, ::confirmMetered) }
             QueuedMessages(state.queue, busy)
         }
-        var stopFailed by remember { mutableStateOf(false) }
-        val error = if (stopFailed) stringResource(R.string.action_not_saved) else state.error?.let { problemWords(it).text() }
-        error?.let {
-            ErrorBanner(it) {
-                stopFailed = false
-                controller.dismissError()
-            }
+        state.error?.let { problemWords(it).text() }?.let {
+            ErrorBanner(it) { controller.dismissError() }
         }
         if (status == ConnectionStatus.Offline) {
             Text(
@@ -423,14 +426,7 @@ private fun ChatContent(
             onSend = { draft ->
                 controller.send(draftKey, draft)?.let { started = started + it }
             },
-            onStop = {
-                stopFailed = try {
-                    controller.stop()
-                    false
-                } catch (_: IOException) {
-                    true
-                }
-            },
+            onStop = stopper::tap,
             onAttach = { kind ->
                 when (kind) {
                     AttachKind.Photos ->
@@ -445,12 +441,17 @@ private fun ChatContent(
                 // Nothing of a draft is uploaded yet.
                 confirmMetered(bytesToUpload(draft.files, emptyMap(), nowMs = 0), proceed)
             },
-            reloadOn = session.sends.sends,
+            reloadOn = reloadOn,
             ownTurns = ownTurns,
             onPages = { pdf -> scope.launch { pagesInto(field, importer, pdf, resources) } },
             preview = importer::copyOf,
             controls = { ComposerControls(session.composer, busy, state.format, controller::setFormat) },
             focusRequests = askFocus,
+            canQueue = canQueue,
+            hasThread = threadId != null,
+            launch = session::launch,
+            enqueue = { controller.enqueue(it, steer = false) },
+            onDraftReturned = session::draftReturned,
         )
     }
     meteredAsk?.let { ask ->
