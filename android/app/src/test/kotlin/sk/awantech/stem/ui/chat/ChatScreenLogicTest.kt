@@ -197,4 +197,23 @@ class ChatScreenLogicTest {
             barForms(forms, setOf(forms[3].form.draftKey)).map { it.form.spec.prompt },
         )
     }
+
+    @Test fun barAnswersTheFormShownLastInTheNewestReply() {
+        fun form(prompt: String) = "<Form prompt=\"$prompt\">\n<Field name=\"f\" label=\"F\" />\n</Form>"
+        val folded = "<Collapsible title=\"More\">\n" + form("Folded") + "\n</Collapsible>" +
+            "\n\n<Tabs>\n<Tab label=\"One\">\nNothing.\n</Tab>\n<Tab label=\"Two\">\n" + form("Tabbed") + "\n</Tab>\n</Tabs>"
+        val messages = listOf(
+            ChatMessage("m1", "assistant", form("Old"), turnId = "a"),
+            ChatMessage("m2", "assistant", folded, turnId = "b"),
+        )
+        val forms = formsInChat("th", messages) { ReplyNodes.of(it.content) }
+        val (old, collapsible, tabbed) = forms.map { it.form.draftKey }
+        fun active(vararg shown: String) =
+            activeForm(barForms(forms, linkedSetOf(*shown)).map { it.form }) { null }?.spec?.prompt
+
+        assertEquals("Folded", active(tabbed, collapsible))
+        assertEquals("Tabbed", active(collapsible, tabbed))
+        // A newer reply's form wins over one of an older reply that was shown after it.
+        assertEquals("Folded", active(collapsible, old))
+    }
 }

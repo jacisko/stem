@@ -28,9 +28,11 @@ internal class ParsedReplies(private val size: Int) {
     operator fun set(content: String, nodes: List<ReplyNode>) {
         entries[content] = nodes
     }
+
+    fun clear() = entries.clear()
 }
 
-private val shownReplies = ParsedReplies(100)
+internal val shownReplies = ParsedReplies(100)
 
 /**
  * Parses each of [contents] on [on] and hands the nodes to [show] on [main], where [cache] is
