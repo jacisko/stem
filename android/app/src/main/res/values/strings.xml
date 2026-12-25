@@ -186,6 +186,11 @@
         <item quantity="other">%1$d queued — they go out together when the reply ends</item>
     </plurals>
     <string name="queue_steering_row">Steering — Stem reads it at its next step</string>
+    <string name="steer_now">Steer now</string>
+    <string name="remove">Remove</string>
+    <string name="queued_message">Queued message</string>
+    <string name="send_now">Send now</string>
+    <string name="save">Save</string>
     <plurals name="attachment_count">
         <item quantity="one">%1$d attachment</item>
         <item quantity="other">%1$d attachments</item>

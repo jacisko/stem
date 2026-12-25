@@ -96,6 +96,7 @@ import sk.awantech.stem.core.mdx.activeForm
 import sk.awantech.stem.core.net.ConnectionStatus
 import sk.awantech.stem.core.send.SendStatus
 import sk.awantech.stem.core.wire.ChatMessage
+import sk.awantech.stem.core.wire.QueuedChatMessage
 import sk.awantech.stem.ui.Route
 import sk.awantech.stem.ui.components.EmptyState
 import sk.awantech.stem.ui.components.FloatingBar
@@ -284,6 +285,8 @@ private fun ChatContent(
             field.note = resources.getString(R.string.no_camera_app)
         }
     }
+    // The message as it was when Edit was tapped: its row can leave the queue while the sheet is open.
+    var editing by rememberSaveable(stateSaver = QueuedMessageSaver) { mutableStateOf<QueuedChatMessage?>(null) }
     var meteredAsk by remember { mutableStateOf<MeteredAsk?>(null) }
     fun confirmMetered(bytes: Long, proceed: () -> Unit) {
         val metered = context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
@@ -401,7 +404,14 @@ private fun ChatContent(
                 ApprovalCard(it, session.approvals, showOpen = false, open, session::launch)
             }
             notices.forEach { SendNotice(it, session.sends, ::confirmMetered) }
-            QueuedMessages(state.queue, busy)
+            QueuedMessages(
+                state.queue,
+                busy,
+                onSteer = { session.launch { controller.steerQueued(it) } },
+                onEdit = { editing = it },
+                onRemove = { session.launch { controller.removeQueued(it) } },
+                onSendNow = { session.launch { controller.sendQueued() } },
+            )
         }
         state.error?.let { problemWords(it).text() }?.let {
             ErrorBanner(it) { controller.dismissError() }
@@ -452,6 +462,13 @@ private fun ChatContent(
             launch = session::launch,
             enqueue = { controller.enqueue(it, steer = false) },
             onDraftReturned = session::draftReturned,
+        )
+    }
+    editing?.let { message ->
+        QueuedEditSheet(
+            message,
+            onSave = { text -> session.launch { controller.updateQueued(message.id, text) } },
+            onDismiss = { editing = null },
         )
     }
     meteredAsk?.let { ask ->
