@@ -31,6 +31,14 @@ import sk.awantech.stem.R
 import sk.awantech.stem.ui.components.FloatingBar
 import sk.awantech.stem.ui.components.RoundIconButton
 
+/** The folder lines of the menu; a null action is left out. */
+class BarFolderActions(
+    /** At the top level, or inside the open folder. */
+    val onNewFolder: (() -> Unit)?,
+    val onRename: (() -> Unit)?,
+    val onDelete: (() -> Unit)?,
+)
+
 /** The chat list's controls, kept at the bottom of the screen within reach of the thumb. */
 @Composable
 internal fun ChatListBottomBar(
@@ -43,6 +51,7 @@ internal fun ChatListBottomBar(
     onMarkAllRead: () -> Unit,
     onNewChat: () -> Unit,
     onSettings: () -> Unit,
+    folderActions: BarFolderActions?,
     modifier: Modifier = Modifier,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -101,11 +110,23 @@ internal fun ChatListBottomBar(
                             onClick = { choose { onShowArchived(!showArchived) } },
                         )
                     }
+                    folderActions?.onNewFolder?.let {
+                        val label = if (atTopLevel) R.string.new_folder else R.string.new_folder_inside
+                        ActionItem(stringResource(label), R.drawable.ic_folder) { choose(it) }
+                    }
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.mark_all_read)) },
                         leadingIcon = { MenuIcon(R.drawable.ic_check_check) },
                         onClick = { choose(onMarkAllRead) },
                     )
+                    folderActions?.onRename?.let {
+                        ActionItem(stringResource(R.string.rename_folder), R.drawable.ic_square_pen) { choose(it) }
+                    }
+                    folderActions?.onDelete?.let {
+                        ActionItem(stringResource(R.string.delete_folder), R.drawable.ic_trash, danger = true) {
+                            choose(it)
+                        }
+                    }
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.settings_title)) },
                         leadingIcon = { MenuIcon(R.drawable.ic_settings) },

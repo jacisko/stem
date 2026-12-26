@@ -34,4 +34,7 @@ sealed interface Problem {
 
     /** This phone could not store what an action needed to keep. */
     data object NotSavedOnPhone : Problem
+
+    /** The server's list did not hold the folder it was asked to create. */
+    data object FolderNotFound : Problem
 }

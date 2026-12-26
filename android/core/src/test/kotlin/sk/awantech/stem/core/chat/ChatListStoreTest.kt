@@ -5,17 +5,20 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import sk.awantech.stem.core.fake.FakeStemServer
 import sk.awantech.stem.core.fake.MemoryChatListCache
 import sk.awantech.stem.core.net.Connection
+import sk.awantech.stem.core.net.Problem
 import sk.awantech.stem.core.net.StemClient
 import sk.awantech.stem.core.wire.ChatFolder
 import sk.awantech.stem.core.wire.ChatListResult
@@ -24,6 +27,8 @@ import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.InboxEntry
 import sk.awantech.stem.core.wire.InboxState
 import sk.awantech.stem.core.wire.StemJson
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class ChatListStoreTest {
     private val fake = FakeStemServer()
@@ -61,6 +66,26 @@ class ChatListStoreTest {
     }
 
     private fun serve(result: ChatListResult) = answer(Channels.CHATS_LIST) { result }
+
+    /** Like [answer], but the server keeps the answer back until the latch is opened. */
+    private fun hold(channel: String, result: () -> ChatListResult): CountDownLatch {
+        val release = CountDownLatch(1)
+        answer(channel) {
+            release.await(10, TimeUnit.SECONDS)
+            result()
+        }
+        return release
+    }
+
+    private suspend fun awaitRpc(channel: String) {
+        while (fake.rpcs.none { it.channel == channel }) delay(10)
+    }
+
+    private fun titles(store: ChatListStore) = store.chats.value.map { it.title }
+
+    private fun titled(title: String) = list(chat("a").copy(title = title))
+
+    private fun refused(channel: String) = Problem.Server("Rejected local call: $channel")
 
     private fun ids(store: ChatListStore) = store.chats.value.map { it.threadId }
 
@@ -196,5 +221,191 @@ class ChatListStoreTest {
         assertEquals(listOf("chats:delete", "chats:list"), fake.rpcs.map { it.channel })
         assertEquals(json("""["a"]"""), fake.rpcs.first().args)
         assertEquals(listOf("b", "c"), ids(store))
+    }
+
+    @Test fun failedArchiveReturnsProblemAndKeepsList() = test { open ->
+        cache.save(fake.creds.deviceId, list(chat("a")))
+        val store = open().store
+        assertEquals(refused("inbox:setArchived"), store.setArchived(listOf("a"), true))
+        assertEquals(listOf(chat("a")), store.chats.value)
+    }
+
+    @Test fun failedDeleteReturnsProblem() = test { open ->
+        cache.save(fake.creds.deviceId, list(chat("a")))
+        serve(list(chat("a")))
+        val store = open().store
+        assertEquals(refused("chats:delete"), store.delete("a"))
+        assertEquals(listOf("a"), ids(store))
+    }
+
+    @Test fun deleteReturnsNullOnSuccess() = test { open ->
+        cache.save(fake.creds.deviceId, list(chat("a")))
+        fake.handle(Channels.CHATS_DELETE) { json("null") }
+        serve(list())
+        val store = open().store
+        assertNull(store.delete("a"))
+    }
+
+    @Test fun listReadSentBeforeChangeIsDropped() = test { open ->
+        val release = hold(Channels.CHATS_LIST) { titled("before") }
+        answer(Channels.INBOX_SET_ARCHIVED) { titled("after") }
+        val store = open().store
+        val read = launch { store.reload() }
+        awaitRpc(Channels.CHATS_LIST)
+        store.setArchived(listOf("a"), true)
+        release.countDown()
+        read.join()
+        assertEquals(listOf("after"), titles(store))
+        assertEquals(listOf("after"), cache.load(fake.creds.deviceId)?.chats?.map { it.title })
+    }
+
+    @Test fun listReadSentBeforeDeleteIsDropped() = test { open ->
+        cache.save(fake.creds.deviceId, list(chat("a")))
+        val release = hold(Channels.CHATS_LIST) { list(chat("a")) }
+        fake.handle(Channels.CHATS_DELETE) { json("null") }
+        val store = open().store
+        val read = launch { store.reload() }
+        awaitRpc(Channels.CHATS_LIST)
+        serve(list())
+        store.delete("a")
+        release.countDown()
+        read.join()
+        assertEquals(emptyList<String>(), ids(store))
+    }
+
+    @Test fun changeAnsweredAfterLaterReadStillApplies() = test { open ->
+        val release = hold(Channels.INBOX_SET_READ) { titled("change") }
+        serve(titled("read"))
+        val store = open().store
+        val change = launch { store.setRead(listOf("a"), true) }
+        awaitRpc(Channels.INBOX_SET_READ)
+        store.reload()
+        assertEquals(listOf("read"), titles(store))
+        release.countDown()
+        change.join()
+        assertEquals(listOf("change"), titles(store))
+    }
+
+    private fun folder(id: String, name: String, parentId: String? = null) =
+        ChatFolder(id, name, parentId = parentId, order = 1.0)
+
+    private fun calls() = fake.rpcs.map { it.channel to it.args }
+
+    private fun folderIds(store: ChatListStore) = store.folders.value.map { it.id }
+
+    private fun serveCreate(vararg folders: ChatFolder) =
+        answer("folders:create") { list(chat("a"), folders = folders.toList()) }
+
+    @Test fun createSendsNameParentAndReturnsId() = test { open ->
+        serveCreate(folder("f1", "Travel"))
+        val store = open().store
+        assertEquals(FolderResult.Created("f1"), store.createFolder(" Travel ", null))
+        assertEquals(listOf("folders:create" to json("""["Travel",null]""")), calls())
+        assertEquals(listOf("f1"), folderIds(store))
+    }
+
+    @Test fun createPicksMatchingFolderAmongNew() = test { open ->
+        serveCreate(folder("f1", "Other"), folder("f2", "Travel"))
+        val store = open().store
+        assertEquals(FolderResult.Created("f2"), store.createFolder("Travel", null))
+    }
+
+    @Test fun createPicksSameNameUnderRightParent() = test { open ->
+        serveCreate(folder("f1", "Trips"), folder("f2", "Trips", "f9"))
+        val store = open().store
+        assertEquals(FolderResult.Created("f2"), store.createFolder("Trips", "f9"))
+    }
+
+    @Test fun createIgnoresExistingFolderWithSameName() = test { open ->
+        cache.save(fake.creds.deviceId, list(folders = listOf(folder("f1", "Travel"))))
+        serveCreate(folder("f1", "Travel"), folder("f2", "Travel"))
+        val store = open().store
+        assertEquals(FolderResult.Created("f2"), store.createFolder("Travel", null))
+    }
+
+    @Test fun createWithNoMatchFails() = test { open ->
+        serveCreate(folder("f1", "Other"))
+        val store = open().store
+        assertEquals(FolderResult.Failed(Problem.FolderNotFound), store.createFolder("Travel", null))
+    }
+
+    @Test fun blankNameSendsNothing() = test { open ->
+        val store = open().store
+        assertEquals(FolderResult.Failed(Problem.FolderNotFound), store.createFolder("  ", null))
+        assertNull(store.renameFolder("f1", " "))
+        assertEquals(emptyList<String>(), fake.rpcs.map { it.channel })
+    }
+
+    @Test fun renameSendsTrimmedName() = test { open ->
+        answer("folders:rename") { list(folders = listOf(folder("f1", "Trips"))) }
+        val store = open().store
+        assertNull(store.renameFolder("f1", "  Trips "))
+        assertEquals(listOf("folders:rename" to json("""["f1","Trips"]""")), calls())
+    }
+
+    @Test fun deleteFolderSendsId() = test { open ->
+        answer("folders:delete") { list() }
+        val store = open().store
+        assertNull(store.deleteFolder("f1"))
+        assertEquals(listOf("folders:delete" to json("""["f1"]""")), calls())
+    }
+
+    @Test fun setFolderSendsMove() = test { open ->
+        cache.save(fake.creds.deviceId, list(chat("a")))
+        answer("chats:setFolder") { list(chat("a", folderId = "f1")) }
+        val store = open().store
+        assertNull(store.setFolder("a", "f1"))
+        assertEquals(listOf("chats:setFolder" to json("""["a","f1"]""")), calls())
+    }
+
+    @Test fun moveToCurrentFolderSendsNothing() = test { open ->
+        cache.save(fake.creds.deviceId, list(chat("a", folderId = "f1")))
+        val store = open().store
+        assertNull(store.setFolder("a", "f1"))
+        assertEquals(emptyList<String>(), fake.rpcs.map { it.channel })
+    }
+
+    @Test fun createAndMoveCreatesAtTopThenMoves() = test { open ->
+        cache.save(fake.creds.deviceId, list(chat("a")))
+        serveCreate(folder("f1", "Travel"))
+        answer("chats:setFolder") { list(chat("a", folderId = "f1"), folders = listOf(folder("f1", "Travel"))) }
+        val store = open().store
+        var sentWhenCreated = emptyList<String>()
+        assertNull(store.createFolderAndMove("a", "Travel") { sentWhenCreated = fake.rpcs.map { it.channel } })
+        // Told between the two calls, so that a sheet can close before the move is answered.
+        assertEquals(listOf("folders:create"), sentWhenCreated)
+        assertEquals(
+            listOf(
+                "folders:create" to json("""["Travel",null]"""),
+                "chats:setFolder" to json("""["a","f1"]"""),
+            ),
+            calls(),
+        )
+    }
+
+    @Test fun createAndMoveFailedCreateMovesNothing() = test { open ->
+        cache.save(fake.creds.deviceId, list(chat("a")))
+        val store = open().store
+        var created = false
+        assertEquals(refused("folders:create"), store.createFolderAndMove("a", "Travel") { created = true })
+        assertFalse(created)
+        assertEquals(listOf("folders:create"), fake.rpcs.map { it.channel })
+    }
+
+    @Test fun createAndMoveFailedMoveKeepsFolder() = test { open ->
+        cache.save(fake.creds.deviceId, list(chat("a")))
+        serveCreate(folder("f1", "Travel"))
+        val store = open().store
+        var created = false
+        assertEquals(refused("chats:setFolder"), store.createFolderAndMove("a", "Travel") { created = true })
+        assertTrue(created)
+        assertEquals(listOf("f1"), folderIds(store))
+    }
+
+    @Test fun failedRenameReturnsProblemAndKeepsList() = test { open ->
+        cache.save(fake.creds.deviceId, list(folders = listOf(folder("f1", "Travel"))))
+        val store = open().store
+        assertEquals(refused("folders:rename"), store.renameFolder("f1", "Trips"))
+        assertEquals(listOf(folder("f1", "Travel")), store.folders.value)
     }
 }

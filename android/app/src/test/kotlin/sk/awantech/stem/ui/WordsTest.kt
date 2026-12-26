@@ -54,6 +54,11 @@ class WordsTest {
         assertString("action_not_saved", "Couldn\\'t save on this phone. Try again.")
     }
 
+    @Test fun aNewFolderThatDidNotShowUpAsksToTryAgain() {
+        assertEquals(Words(R.string.error_folder_not_found), problemWords(Problem.FolderNotFound))
+        assertString("error_folder_not_found", "The new folder didn\\'t show up. Try again.")
+    }
+
     private fun assertString(name: String, text: String) {
         val strings = File("src/main/res/values/strings.xml").readText()
         assertTrue(name, strings.contains("""<string name="$name">$text</string>"""))
