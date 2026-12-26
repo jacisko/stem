@@ -117,6 +117,8 @@
     <string name="verbatim" translatable="false">%1$s</string>
     <string name="message_placeholder">Message</string>
     <string name="new_chat_placeholder">Ask anything</string>
+    <string name="talk_to">Talk to</string>
+    <string name="persona_stem">Stem</string>
     <string name="send">Send</string>
     <string name="stop">Stop</string>
     <string name="back">Back</string>

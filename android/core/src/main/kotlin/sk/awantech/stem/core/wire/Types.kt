@@ -358,6 +358,16 @@ data class ServerSettings(
     }
 }
 
+// Personas
+
+@Serializable
+data class Persona(
+    val id: String,
+    val name: String,
+    /** True when a phone may start a chat as this persona. */
+    val clients: Boolean? = null,
+)
+
 // Pairing
 
 @Serializable

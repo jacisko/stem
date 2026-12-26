@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.builtins.ListSerializer
 import sk.awantech.stem.core.attach.sweep
 import sk.awantech.stem.core.chat.ApprovalStore
 import sk.awantech.stem.core.chat.ChatController
@@ -23,6 +24,7 @@ import sk.awantech.stem.core.send.FileUploader
 import sk.awantech.stem.core.send.SendManager
 import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.Credentials
+import sk.awantech.stem.core.wire.Persona
 import sk.awantech.stem.core.wire.ServerSettings
 
 /**
@@ -72,6 +74,14 @@ class Session(
     private val _settings = MutableStateFlow<ServerSettings?>(null)
     val settings: StateFlow<ServerSettings?> = _settings.asStateFlow()
 
+    private val _personas = MutableStateFlow(emptyList<Persona>())
+    val personas: StateFlow<List<Persona>> = _personas.asStateFlow()
+
+    private val _chatPersonas = MutableStateFlow(emptyList<Persona>())
+
+    /** The personas a phone may start a chat as; the server refuses the others. */
+    val chatPersonas: StateFlow<List<Persona>> = _chatPersonas.asStateFlow()
+
     val composer = ComposerSettings(client, composerPrefs, settings, own)
 
     /** Messages sent while a reply runs can wait on the server instead of the composer refusing them. */
@@ -85,6 +95,7 @@ class Session(
         own.launch(start = CoroutineStart.UNDISPATCHED) {
             connection.events.collect {
                 if (it is StreamEvent.Snapshot || it == StreamEvent.Resync) own.launch { refreshShared() }
+                if (it is StreamEvent.Push && it.channel == Channels.PERSONAS_CHANGED) own.launch { loadPersonas() }
             }
         }
         connection.start()
@@ -116,6 +127,7 @@ class Session(
         } catch (_: StemFailure) {
             // The last list stays.
         }
+        loadPersonas()
         try {
             _settings.value = client.call(Channels.SETTINGS_GET, emptyList(), ServerSettings.serializer())
         } catch (_: StemFailure) {
@@ -123,5 +135,16 @@ class Session(
             return
         }
         composer.refreshModels()
+    }
+
+    private suspend fun loadPersonas() {
+        val loaded = try {
+            client.call(Channels.PERSONAS_LIST, emptyList(), ListSerializer(Persona.serializer()))
+        } catch (_: StemFailure) {
+            // The last list stays.
+            return
+        }
+        _personas.value = loaded
+        _chatPersonas.value = loaded.filter { it.clients == true }
     }
 }

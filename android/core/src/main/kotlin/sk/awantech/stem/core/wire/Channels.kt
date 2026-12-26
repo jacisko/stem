@@ -21,11 +21,13 @@ object Channels {
     const val SETTINGS_UPDATE_DEFAULTS = "settings:updateDefaults"
     const val SETTINGS_UPDATE_WEB_SEARCH = "settings:updateWebSearch"
     const val DEVICES_REVOKE = "devices:revoke"
+    const val PERSONAS_LIST = "personas:list"
 
     // Pushes
     const val BACKEND_EVENT = "backend:event"
     const val CHATS_CHANGED = "chats:changed"
     const val CHATS_QUEUE_CHANGED = "chats:queueChanged"
+    const val PERSONAS_CHANGED = "personas:changed"
     const val EXEC_APPROVAL_REQUEST = "exec:approvalRequest"
     const val EXEC_APPROVAL_RESOLVED = "exec:approvalResolved"
     const val MCP_ADMIN_APPROVAL = "mcp:adminApproval"

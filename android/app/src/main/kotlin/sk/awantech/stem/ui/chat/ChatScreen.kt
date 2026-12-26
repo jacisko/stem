@@ -96,7 +96,6 @@ import sk.awantech.stem.core.net.ConnectionStatus
 import sk.awantech.stem.core.send.SendStatus
 import sk.awantech.stem.core.wire.ChatMessage
 import sk.awantech.stem.ui.Route
-import sk.awantech.stem.ui.components.EmptyState
 import sk.awantech.stem.ui.components.FloatingBar
 import sk.awantech.stem.ui.components.RoundIconButton
 import sk.awantech.stem.ui.components.StemMark
@@ -179,6 +178,7 @@ private fun ChatContent(
     val approvals by session.approvals.queue.collectAsStateWithLifecycle()
     val status by session.connection.status.collectAsStateWithLifecycle()
     val chats by session.chats.chats.collectAsStateWithLifecycle()
+    val chatPersonas by session.chatPersonas.collectAsStateWithLifecycle()
 
     val threadId = state.threadId
     val notices = noticesFor(sends, threadId, started)
@@ -308,7 +308,9 @@ private fun ChatContent(
         flashed = null
     }
     var parsedReplies by remember { mutableIntStateOf(0) }
-    val endIndex = state.messages.size + (if (state.loading) 1 else 0) + (if (activity) 1 else 0)
+    val newChatRow = threadId == null && state.messages.isEmpty() && chatPersonas.isNotEmpty()
+    val endIndex = state.messages.size +
+        (if (newChatRow) 1 else 0) + (if (state.loading) 1 else 0) + (if (activity) 1 else 0)
     FollowEnd(
         listState,
         endIndex,
@@ -352,6 +354,14 @@ private fun ChatContent(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
+                    if (newChatRow) {
+                        item(key = NEW_CHAT_ROW_KEY) {
+                            NewChatRow(chatPersonas, field.draft.personaId) { id ->
+                                field.note =
+                                    if (field.setPersona(id)) null else resources.getString(R.string.draft_not_saved)
+                            }
+                        }
+                    }
                     if (state.loading) {
                         item(key = "loading") {
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -382,7 +392,7 @@ private fun ChatContent(
                     item(key = "end") { Spacer(Modifier.height(1.dp)) }
                 }
                 if (showNewChatEmpty(route is Route.NewChat, knownThread != null, state.messages.size, state.loading, working = activity)) {
-                    EmptyState(null, Modifier.align(Alignment.Center))
+                    NewChatEmpty(listState, Modifier.fillMaxSize())
                 }
             }
         }
