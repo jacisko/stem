@@ -11,6 +11,8 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import sk.awantech.stem.core.net.Connection
 import sk.awantech.stem.core.net.Problem
 import sk.awantech.stem.core.net.StemClient
@@ -20,6 +22,7 @@ import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.ExecApprovalRequest
 import sk.awantech.stem.core.wire.InstructionsProposal
 import sk.awantech.stem.core.wire.McpAdminProposal
+import sk.awantech.stem.core.wire.ServerSettings
 import sk.awantech.stem.core.wire.SkillProposal
 import sk.awantech.stem.core.wire.StemJson
 import sk.awantech.stem.core.wire.idText
@@ -56,6 +59,17 @@ private const val EXEC = "exec"
 private const val MCP = "mcp"
 private const val INSTRUCTIONS = "instructions"
 private const val SKILL = "skill"
+
+/**
+ * The instructions text an approved proposal writes: `clear` empties it, `replace` takes the
+ * incoming text, and anything else appends it to the current text. The rule matches the iOS
+ * app's ApprovalStore.swift (lines 107-114) and the server's src/shared/instructions.ts (lines 15-24).
+ */
+fun instructionsText(action: String, current: String, incoming: String): String = when (action) {
+    "clear" -> ""
+    "replace" -> incoming
+    else -> if (current.isEmpty()) incoming else "$current\n$incoming"
+}
 
 /**
  * The approvals waiting for an answer, oldest first.
@@ -139,5 +153,49 @@ class ApprovalStore(
         }
         drop(Approval.Exec(r).key)
         return Problem.ApprovalExpired.takeIf { !ran && decision != "deny" }
+    }
+
+    /** Answers an MCP server request. Returns what to tell the user when it failed, otherwise null. */
+    suspend fun resolveMcp(p: McpAdminProposal, accept: Boolean): Problem? = answered(Approval.Mcp(p).key) {
+        client.run(Channels.MCP_ADMIN_DECISION, listOf(p.id, JsonPrimitive(accept)))
+    }
+
+    /** Answers a custom instructions change. Returns what to tell the user when it failed, otherwise null. */
+    suspend fun resolveInstructions(p: InstructionsProposal, accept: Boolean): Problem? =
+        answered(Approval.Instructions(p).key) {
+            val surface = p.suggestedSurface ?: "main"
+            var text = ""
+            if (accept) {
+                // The server writes the whole string it is sent, so an append needs the current one.
+                val instructions = client.call(Channels.SETTINGS_GET, emptyList(), ServerSettings.serializer())
+                    .customInstructions
+                val current = if (surface == "quickChat") instructions?.quickChat else instructions?.main
+                text = instructionsText(p.action, current.orEmpty(), p.incomingText)
+            }
+            client.run(
+                Channels.INSTRUCTIONS_RESOLVE_APPROVAL,
+                listOf(p.id, JsonPrimitive(accept), JsonPrimitive(surface), JsonPrimitive(text)),
+            )
+        }
+
+    /** Answers a skill proposal. Returns what to tell the user when it failed, otherwise null. */
+    suspend fun resolveSkill(p: SkillProposal, accept: Boolean): Problem? = answered(Approval.Skill(p).key) {
+        val skill = buildJsonObject {
+            put("name", p.name)
+            put("description", p.description)
+            put("body", p.body)
+        }
+        client.run(Channels.SKILLS_RESOLVE_APPROVAL, listOf(p.id, JsonPrimitive(accept), skill))
+    }
+
+    /** Runs the calls that answer an approval, and drops its card only when they all succeed. */
+    private suspend fun answered(key: String, block: suspend () -> Unit): Problem? {
+        try {
+            block()
+        } catch (e: StemFailure) {
+            return e.problem
+        }
+        drop(key)
+        return null
     }
 }
