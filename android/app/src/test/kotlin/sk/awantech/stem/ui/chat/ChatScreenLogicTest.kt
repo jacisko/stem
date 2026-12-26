@@ -113,24 +113,33 @@ class ChatScreenLogicTest {
         assertNull(queueHeader(waiting = 3, busy = true))
     }
 
+    private val approvalId = JsonPrimitive(1)
     private fun exec(device: String?) =
         Approval.Exec(ExecApprovalRequest("1", "t1", "ls", "/tmp", emptyList(), deviceLabel = device))
+    private fun mcp(action: String) = Approval.Mcp(McpAdminProposal(approvalId, "t", action))
+    private fun instructions(action: String) = Approval.Instructions(InstructionsProposal(approvalId, "t", action, "x"))
+    private fun skill(patch: Boolean) = Approval.Skill(SkillProposal(approvalId, "t", "n", "d", "b", patch))
 
     @Test fun approvalTitles() {
-        val id = JsonPrimitive(1)
-        fun mcp(action: String) = Approval.Mcp(McpAdminProposal(id, "t", action))
-        fun instructions(action: String) = Approval.Instructions(InstructionsProposal(id, "t", action, "x"))
-        fun skill(patch: Boolean) = Approval.Skill(SkillProposal(id, "t", "n", "d", "b", patch))
-
         assertEquals(R.string.approval_run to null, approvalTitle(exec(null)))
         assertEquals(R.string.approval_run_on to "Mac", approvalTitle(exec("Mac")))
         assertEquals(R.string.approval_mcp_add to null, approvalTitle(mcp("add")))
         assertEquals(R.string.approval_mcp_remove to null, approvalTitle(mcp("remove")))
+        assertEquals(R.string.approval_mcp_remove to null, approvalTitle(mcp("edit")))
         assertEquals(R.string.approval_instructions_clear to null, approvalTitle(instructions("clear")))
         assertEquals(R.string.approval_instructions_replace to null, approvalTitle(instructions("replace")))
         assertEquals(R.string.approval_instructions_add to null, approvalTitle(instructions("append")))
         assertEquals(R.string.approval_skill_update to "n", approvalTitle(skill(true)))
         assertEquals(R.string.approval_skill_save to "n", approvalTitle(skill(false)))
+    }
+
+    @Test fun answersHereOnlyForAnswerableKinds() {
+        assertFalse(answersHere(mcp("edit")))
+        assertTrue(answersHere(mcp("add")))
+        assertTrue(answersHere(mcp("remove")))
+        assertTrue(answersHere(exec(null)))
+        assertTrue(answersHere(instructions("append")))
+        assertTrue(answersHere(skill(false)))
     }
 
     @Test fun meteredAsksOnlyAboveTwentyMegabytes() {
