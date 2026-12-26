@@ -13,12 +13,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -26,12 +34,15 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import sk.awantech.stem.core.wire.Persona
+import sk.awantech.stem.storage.FileDraftStore
 
 @RunWith(AndroidJUnit4::class)
 class NewChatRowTest {
@@ -45,10 +56,16 @@ class NewChatRowTest {
 
     private fun show() {
         rule.setContent {
-            NewChatRow(chatPersonas, personaId) {
-                picked += it
-                personaId = it
-            }
+            NewChatRow(
+                chatPersonas,
+                personaId,
+                onPersona = {
+                    picked += it
+                    personaId = it
+                },
+                isPrivate = false,
+                onPrivate = {},
+            )
         }
     }
 
@@ -112,7 +129,7 @@ class NewChatRowTest {
                 Box(Modifier.width(360.dp).height(height)) {
                     val list = rememberLazyListState()
                     LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(10.dp)) {
-                        item(key = NEW_CHAT_ROW_KEY) { NewChatRow(personas, null) {} }
+                        item(key = NEW_CHAT_ROW_KEY) { NewChatRow(personas, null, {}, isPrivate = false, onPrivate = {}) }
                     }
                     NewChatEmpty(list, Modifier.fillMaxSize())
                 }
@@ -121,9 +138,9 @@ class NewChatRowTest {
     }
 
     private fun assertEmptyBelowRow() {
-        val row = rule.onNodeWithText("Assistant").getBoundsInRoot()
+        val row = rule.onNodeWithText("Private chat").getBoundsInRoot()
         val empty = rule.onNodeWithTag(NEW_CHAT_EMPTY_TAG).assertIsDisplayed().getBoundsInRoot()
-        assertTrue("empty state at ${empty.top} over the chips ending at ${row.bottom}", empty.top >= row.bottom)
+        assertTrue("empty state at ${empty.top} over the row ending at ${row.bottom}", empty.top >= row.bottom)
     }
 
     private fun resize(to: Dp) = rule.runOnIdle { height = to }
@@ -131,14 +148,18 @@ class NewChatRowTest {
     @Test fun emptyStateStaysBelowRow() {
         showOverList()
         assertEmptyBelowRow()
-        // Just enough for the row and the mark, which centred in the whole window would cover the chips.
-        resize(260.dp)
+        // Just enough for the row and the mark, which centred in the whole window would cover the row.
+        resize(320.dp)
         assertEmptyBelowRow()
     }
 
     @Test fun emptyStateLeftOutWithoutRoom() {
-        height = 160.dp
         showOverList()
+        // Some room under the row, but less than the mark is tall. The row's card ends 14 dp under the switch.
+        fun rowBottom() = rule.onNodeWithText("Private chat").getBoundsInRoot().bottom + 14.dp
+        resize(rowBottom() + 30.dp)
+        val room = height - rowBottom()
+        assertTrue("no room under the row: $room", room > 0.dp)
         rule.onNodeWithTag(NEW_CHAT_EMPTY_TAG).assertIsNotDisplayed()
         resize(600.dp)
         assertEmptyBelowRow()
@@ -146,8 +167,40 @@ class NewChatRowTest {
 
     @Test fun emptyStateStaysBelowRowWithLargeFont() {
         fontScale = 2f
-        height = 320.dp
+        height = 520.dp
         showOverList()
         assertEmptyBelowRow()
+    }
+
+    @Test fun switchWritesPrivate() {
+        val dir = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "newChatRowDrafts")
+        dir.deleteRecursively()
+        val drafts = FileDraftStore(dir)
+        val field = DraftField(NEW_CHAT_DRAFT, drafts)
+        // An empty draft is not kept, so there would be nothing to read back.
+        field.edit("x")
+        rule.setContent {
+            // Without personas, so that the switch stands alone.
+            NewChatRow(emptyList(), null, {}, field.draft.isPrivate, { field.setPrivate(it) })
+        }
+        rule.onNodeWithText("Nothing from it goes into memory, and memory isn't used.", useUnmergedTree = true)
+            .assertExists()
+        val switch = rule.onNodeWithText("Private chat")
+        switch.assertIsOff().assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+        switch.performClick().assertIsOn()
+        rule.runOnIdle { assertEquals(true, drafts.load(NEW_CHAT_DRAFT)?.isPrivate) }
+        switch.performClick().assertIsOff()
+        rule.runOnIdle { assertEquals(false, drafts.load(NEW_CHAT_DRAFT)?.isPrivate) }
+        dir.deleteRecursively()
+    }
+
+    @Test fun privateHeaderShowsEyeOffWithLabel() {
+        var isPrivate by mutableStateOf(false)
+        rule.setContent { ChatHeaderTitle("A chat", isPrivate) }
+        rule.onNodeWithText("A chat").assertExists()
+        rule.onNodeWithContentDescription("Private chat").assertDoesNotExist()
+        rule.runOnIdle { isPrivate = true }
+        rule.onNodeWithContentDescription("Private chat").assertIsDisplayed()
     }
 }

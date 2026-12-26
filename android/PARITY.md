@@ -40,7 +40,7 @@ From milestone 3, attachments and the composer's model, effort, Fast and Web con
 | `Models/Inbox.swift` | 1 |
 | `Models/Share.swift` | 6 |
 | `Models/Types.swift` | 1; model types done in 3; mail and sharing types in 5 and 6 |
-| `Stores/AppModel.swift` | 1; composer controls done in 3 |
+| `Stores/AppModel.swift` | 1; composer controls, personas and private chats done in 3 |
 | `Stores/ApprovalStore.swift` | 1; other kinds in 3 |
 | `Stores/ChatListStore.swift` | 1 |
 | `Stores/DraftStore.swift` | 1; attachments done in 3 |
@@ -65,7 +65,7 @@ From milestone 3, attachments and the composer's model, effort, Fast and Web con
 | `Views/QueuedMessages.swift` | 1 (read-only rows); 3 |
 | `Views/ShareSheet.swift` | 6 |
 | `Views/SplitLayout.swift` | not ported (split layout) |
-| `Views/ThreadView.swift` | 1 |
+| `Views/ThreadView.swift` | 1; persona chips and private chats done in 3 |
 
 ## Differences from iOS
 
@@ -78,3 +78,4 @@ Smaller differences in behaviour. The main list is in [README.md](README.md#diff
 | The text that a field's Ask puts in the composer is built in `core` | It sits with the other texts that components write, under unit tests |
 | Callout fills mix 9, 12, 12 and 10 % of info, warn, success and danger | The desktop's `.callout-*` backgrounds; iOS uses 10 % for all |
 | A diagram is at most 16 000 dp tall, and a taller one is clipped | Compose cannot lay out very large heights; iOS has no ceiling |
+| A new chat has no "In <folder>" line above the persona chips | Android has no folder line in the chat header yet |

@@ -16,6 +16,7 @@ import sk.awantech.stem.core.mdx.activeForm
 import sk.awantech.stem.core.send.SendRecord.AskReason
 import sk.awantech.stem.core.send.SendStatus
 import sk.awantech.stem.core.wire.ChatMessage
+import sk.awantech.stem.core.wire.ChatSummary
 import sk.awantech.stem.core.wire.ExecApprovalRequest
 import sk.awantech.stem.core.wire.InstructionsProposal
 import sk.awantech.stem.core.wire.McpAdminProposal
@@ -196,5 +197,23 @@ class ChatScreenLogicTest {
             listOf("Open", "First tab", "Second tab"),
             barForms(forms, setOf(forms[3].form.draftKey)).map { it.form.spec.prompt },
         )
+    }
+
+    private fun summary(title: String) =
+        ChatSummary("t1", title, preview = "", createdAt = 1.0, updatedAt = 1.0)
+
+    @Test fun titleNewChat() {
+        assertEquals(R.string.new_chat_title to null, chatTitle(row = null, threadId = null, draftPrivate = false))
+    }
+
+    @Test fun titleNewPrivateChat() {
+        assertEquals(R.string.new_private_chat_title to null, chatTitle(row = null, threadId = null, draftPrivate = true))
+    }
+
+    @Test fun titleExistingChat() {
+        assertEquals("Trip", chatTitle(summary("Trip"), "t1", draftPrivate = false).second)
+        // A listed chat without a title is a new one; a chat not listed yet has only the general word.
+        assertEquals(R.string.new_chat_title to null, chatTitle(summary(""), "t1", draftPrivate = false))
+        assertEquals(R.string.chat_title to null, chatTitle(null, "t1", draftPrivate = true))
     }
 }
