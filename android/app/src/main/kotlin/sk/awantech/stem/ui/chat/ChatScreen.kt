@@ -205,7 +205,7 @@ private fun ChatContent(
 
     val draftKey = threadId?.let { "chat:$it" } ?: NEW_CHAT_DRAFT
     // One field for the screen, so that the pickers and the composer change the same draft.
-    val field = remember(drafts) { DraftField(draftKey, drafts) }
+    val field = rememberDraftField(draftKey, drafts)
     LaunchedEffect(field, draftKey) { field.moveTo(draftKey) }
     val resources = LocalResources.current
     val stopper = remember(controller, field) {

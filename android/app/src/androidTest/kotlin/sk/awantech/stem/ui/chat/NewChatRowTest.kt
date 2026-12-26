@@ -25,6 +25,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -41,6 +42,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import sk.awantech.stem.core.chat.Draft
 import sk.awantech.stem.core.wire.Persona
 import sk.awantech.stem.storage.FileDraftStore
 
@@ -172,10 +174,15 @@ class NewChatRowTest {
         assertEmptyBelowRow()
     }
 
-    @Test fun switchWritesPrivate() {
+    /** The store the app uses, which keeps no draft that has nothing typed or attached. */
+    private fun emptyFileDrafts(): FileDraftStore {
         val dir = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "newChatRowDrafts")
         dir.deleteRecursively()
-        val drafts = FileDraftStore(dir)
+        return FileDraftStore(dir)
+    }
+
+    @Test fun switchWritesPrivate() {
+        val drafts = emptyFileDrafts()
         val field = DraftField(NEW_CHAT_DRAFT, drafts)
         // An empty draft is not kept, so there would be nothing to read back.
         field.edit("x")
@@ -192,7 +199,96 @@ class NewChatRowTest {
         rule.runOnIdle { assertEquals(true, drafts.load(NEW_CHAT_DRAFT)?.isPrivate) }
         switch.performClick().assertIsOff()
         rule.runOnIdle { assertEquals(false, drafts.load(NEW_CHAT_DRAFT)?.isPrivate) }
-        dir.deleteRecursively()
+    }
+
+    @Test fun choicesWithNothingTypedSurviveRecreation() {
+        val store = emptyFileDrafts()
+        lateinit var field: DraftField
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent {
+            field = rememberDraftField(NEW_CHAT_DRAFT, store)
+            NewChatRow(
+                personas,
+                field.draft.personaId,
+                onPersona = { field.setPersona(it) },
+                isPrivate = field.draft.isPrivate,
+                onPrivate = { field.setPrivate(it) },
+            )
+        }
+        rule.onNodeWithText("Researcher").performClick()
+        rule.onNodeWithText("Private chat").performClick()
+
+        restoration.emulateSavedInstanceStateRestore()
+
+        rule.onNodeWithText("Private chat").assertIsOn()
+        rule.onNodeWithText("Researcher").assertIsSelected()
+        var sent: Draft? = null
+        rule.runOnIdle {
+            field.edit("hello")
+            field.send { sent = it }
+            assertEquals(true, sent?.isPrivate)
+            assertEquals("r", sent?.personaId)
+        }
+    }
+
+    @Test fun newChatChoicesStayOutOfAnotherChat() {
+        val store = emptyFileDrafts()
+        var key = NEW_CHAT_DRAFT
+        lateinit var field: DraftField
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent { field = rememberDraftField(key, store) }
+        rule.runOnIdle {
+            field.setPersona("r")
+            field.setPrivate(true)
+            key = "chat:other"
+        }
+
+        restoration.emulateSavedInstanceStateRestore()
+
+        rule.runOnIdle {
+            assertEquals("chat:other", field.key)
+            assertEquals(null, field.draft.personaId)
+            assertEquals(false, field.draft.isPrivate)
+        }
+    }
+
+    @Test fun recreationLeavesAChatsDraftAsItWas() {
+        val store = emptyFileDrafts()
+        val stored = Draft("d1", "hi")
+        store.save("chat:t", stored)
+        lateinit var field: DraftField
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent { field = rememberDraftField("chat:t", store) }
+
+        restoration.emulateSavedInstanceStateRestore()
+
+        rule.runOnIdle {
+            assertEquals(stored, field.draft)
+            assertEquals(stored, store.load("chat:t"))
+        }
+    }
+
+    @Test fun recreationAfterNewChatGotItsThread() {
+        val store = emptyFileDrafts()
+        var key = NEW_CHAT_DRAFT
+        lateinit var field: DraftField
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent { field = rememberDraftField(key, store) }
+        rule.runOnIdle {
+            field.setPrivate(true)
+            field.edit("hi")
+            key = "chat:t"
+            field.moveTo(key)
+        }
+        val stored = store.load("chat:t")
+
+        restoration.emulateSavedInstanceStateRestore()
+
+        rule.runOnIdle {
+            assertEquals("chat:t", field.key)
+            assertEquals(stored, field.draft)
+            assertEquals(stored, store.load("chat:t"))
+        }
     }
 
     @Test fun privateHeaderShowsEyeOffWithLabel() {

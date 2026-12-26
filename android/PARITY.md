@@ -4,7 +4,7 @@ One row per file in `ios/Stem/`, with the milestone that ports it.
 
 Milestone 1 is built and passed its checks on a Pixel 9 Pro XL on 2026-12-22, against a local Stem with the fake backend and against one with a real model. It is not yet checked against a real server over Tailscale.
 
-From milestone 3, attachments and the composer's model, effort, Fast and Web controls are built. Milestone 4 is built.
+From milestone 3, attachments, the composer's model, effort, Fast, Web and MDX controls, the chat queue with steering, the `/note` and `/learn` commands, and a new chat's persona chips and private switch are built. Milestone 4 is built.
 
 | Milestone | Content |
 | --- | --- |

@@ -1,8 +1,12 @@
 package sk.awantech.stem.ui.chat
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import sk.awantech.stem.core.DraftStore
 import sk.awantech.stem.core.attach.AttachedFile
@@ -20,6 +24,26 @@ internal const val NEW_CHAT_DRAFT = "chat:new"
  * of the draft it came from follows.
  */
 private const val QUEUE_MARK = "queue:"
+
+/**
+ * The screen's field, first stored under [key]. A draft with nothing typed or attached is not stored,
+ * so a new chat's persona and privacy are also kept in the saved state, which lasts when the screen
+ * is built again.
+ */
+@Composable
+internal fun rememberDraftField(key: String, drafts: DraftStore): DraftField =
+    rememberSaveable(drafts, saver = newChatChoices(key, drafts)) { DraftField(key, drafts) }
+
+private fun newChatChoices(key: String, drafts: DraftStore): Saver<DraftField, Any> = listSaver(
+    save = { field -> if (field.isNewChat) listOf(field.draft.personaId, field.draft.isPrivate) else emptyList() },
+    restore = { (personaId, isPrivate) ->
+        DraftField(key, drafts).also { field ->
+            if (!field.isNewChat) return@also
+            if (field.draft.personaId == null) (personaId as String?)?.let(field::setPersona)
+            if (isPrivate == true) field.setPrivate(true)
+        }
+    },
+)
 
 /**
  * What the composer holds, and its copy in [drafts]. The store is also written
