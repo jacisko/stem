@@ -4,7 +4,7 @@ One row per file in `ios/Stem/`, with the milestone that ports it.
 
 Milestone 1 is built and passed its checks on a Pixel 9 Pro XL on 2026-12-22, against a local Stem with the fake backend and against one with a real model. It is not yet checked against a real server over Tailscale.
 
-From milestone 3, attachments, the composer's model, effort, Fast, Web and MDX controls, the chat queue with steering, the `/note` and `/learn` commands, and a new chat's persona chips and private switch are built. Milestone 4 is built.
+From milestone 3, attachments, the other approval kinds, the composer's model, effort, Fast, Web and MDX controls, the chat queue with steering, the `/note` and `/learn` commands, and a new chat's persona chips and private switch are built. Milestone 4 is built.
 
 | Milestone | Content |
 | --- | --- |
@@ -41,7 +41,7 @@ From milestone 3, attachments, the composer's model, effort, Fast, Web and MDX c
 | `Models/Share.swift` | 6 |
 | `Models/Types.swift` | 1; model types done in 3; mail and sharing types in 5 and 6 |
 | `Stores/AppModel.swift` | 1; composer controls, personas and private chats done in 3 |
-| `Stores/ApprovalStore.swift` | 1; other kinds in 3 |
+| `Stores/ApprovalStore.swift` | 1; other kinds done in 3 (an MCP server edit is answered on another device) |
 | `Stores/ChatListStore.swift` | 1 |
 | `Stores/DraftStore.swift` | 1; attachments done in 3; note pictures done in 3 |
 | `Stores/InterStemStore.swift` | 5 |
@@ -56,7 +56,7 @@ From milestone 3, attachments, the composer's model, effort, Fast, Web and MDX c
 | `Transport/JSONValue.swift` | 1 |
 | `Transport/SSEParser.swift` | 1 |
 | `Transport/StemClient.swift` | 1; upload done in 3 |
-| `Views/ApprovalCard.swift` | 1; other kinds in 3 |
+| `Views/ApprovalCard.swift` | 1; other kinds done in 3 (an MCP server edit is answered on another device) |
 | `Views/ChatListView.swift` | 1; folder management in 3 |
 | `Views/Composer.swift` | 1; attachments done in 3 (pasting an image is left out); model, effort, Fast, Web and MDX controls done in 3; commands done in 3 |
 | `Views/DictationViews.swift` | not ported: the keyboard's voice typing is used |
@@ -85,3 +85,4 @@ Smaller differences in behaviour. The main list is in [README.md](README.md#diff
 | A steering row in the queue has no dashed accent border and its icon does not pulse (iOS `QueuedMessages.swift:46`, `70-72`) | The accent icon and the caption already set the row apart |
 | PNG and GIF note pictures over 1.5 MB are sent as they are, not turned into JPEG (iOS `DraftStore.swift:119-123`) | Attach-time shrinking covers photos; a picture over the server's 10 MB limit shows "Couldn't save that picture" |
 | A new chat has no "In <folder>" line above the persona chips | Android has no folder line in the chat header yet |
+| A failed approval answer always shows a long toast, and also shows on its card while it stays on screen, until the next try; this holds for all four kinds | iOS keeps one error for all cards and never clears it, and the card it belongs to may already be gone |
