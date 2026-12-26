@@ -78,6 +78,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import sk.awantech.stem.R
 import sk.awantech.stem.attach.Imported
@@ -95,8 +96,8 @@ import sk.awantech.stem.core.mdx.activeForm
 import sk.awantech.stem.core.net.ConnectionStatus
 import sk.awantech.stem.core.send.SendStatus
 import sk.awantech.stem.core.wire.ChatMessage
+import sk.awantech.stem.core.wire.QueuedChatMessage
 import sk.awantech.stem.ui.Route
-import sk.awantech.stem.ui.components.EmptyState
 import sk.awantech.stem.ui.components.FloatingBar
 import sk.awantech.stem.ui.components.RoundIconButton
 import sk.awantech.stem.ui.components.StemMark
@@ -109,7 +110,6 @@ import sk.awantech.stem.ui.mdx.ReplyContext
 import sk.awantech.stem.ui.problemWords
 import sk.awantech.stem.ui.text
 import java.io.File
-import java.io.IOException
 
 // A new chat keeps its route after the first send, so a known thread means it is no longer empty;
 // without that check a failed reload (offline) would show the empty state in a chat with history.
@@ -175,10 +175,12 @@ private fun ChatContent(
 
     val state by controller.state.collectAsStateWithLifecycle()
     val busy by controller.busy.collectAsStateWithLifecycle()
+    val canQueue by controller.canQueue.collectAsStateWithLifecycle()
     val sends by session.sends.sends.collectAsStateWithLifecycle()
     val approvals by session.approvals.queue.collectAsStateWithLifecycle()
     val status by session.connection.status.collectAsStateWithLifecycle()
     val chats by session.chats.chats.collectAsStateWithLifecycle()
+    val chatPersonas by session.chatPersonas.collectAsStateWithLifecycle()
 
     val threadId = state.threadId
     val notices = noticesFor(sends, threadId, started)
@@ -203,10 +205,17 @@ private fun ChatContent(
 
     val draftKey = threadId?.let { "chat:$it" } ?: NEW_CHAT_DRAFT
     // One field for the screen, so that the pickers and the composer change the same draft.
-    val field = remember(drafts) { DraftField(draftKey, drafts) }
+    val field = rememberDraftField(draftKey, drafts)
     LaunchedEffect(field, draftKey) { field.moveTo(draftKey) }
-    val scope = rememberCoroutineScope()
     val resources = LocalResources.current
+    val stopper = remember(controller, field) {
+        StopOnce(session::launch, controller::stop) {
+            field.appendStopped(it, resources.getString(R.string.draft_not_saved))
+            session.draftReturned()
+        }
+    }
+    val reloadOn = remember(session) { merge(session.sends.sends, session.draftReturns) }
+    val scope = rememberCoroutineScope()
     val liveDrafts = remember(formDrafts) { LiveFormDrafts(formDrafts, scope) }
     // Typed answers still held are written before the app may be ended, and as the chat closes.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { liveDrafts.flush() }
@@ -276,6 +285,8 @@ private fun ChatContent(
             field.note = resources.getString(R.string.no_camera_app)
         }
     }
+    // The message as it was when Edit was tapped: its row can leave the queue while the sheet is open.
+    var editing by rememberSaveable(stateSaver = QueuedMessageSaver) { mutableStateOf<QueuedChatMessage?>(null) }
     var meteredAsk by remember { mutableStateOf<MeteredAsk?>(null) }
     fun confirmMetered(bytes: Long, proceed: () -> Unit) {
         val metered = context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
@@ -299,7 +310,6 @@ private fun ChatContent(
         mutableStateOf(emptySet())
     }
     val formShown: (String) -> Unit = remember { { key -> if (key !in shownForms) shownForms = shownForms + key } }
-    // The forms in chat order, as the newest unsent one is the last of them.
     val active = activeForm(barForms(forms, shownForms).map { it.form }) { liveDrafts.load(it) }
     var flashed by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(flashed) {
@@ -308,7 +318,9 @@ private fun ChatContent(
         flashed = null
     }
     var parsedReplies by remember { mutableIntStateOf(0) }
-    val endIndex = state.messages.size + (if (state.loading) 1 else 0) + (if (activity) 1 else 0)
+    val newChatRow = threadId == null && state.messages.isEmpty()
+    val endIndex = state.messages.size +
+        (if (newChatRow) 1 else 0) + (if (state.loading) 1 else 0) + (if (activity) 1 else 0)
     FollowEnd(
         listState,
         endIndex,
@@ -326,21 +338,8 @@ private fun ChatContent(
             FloatingBar {
                 RoundIconButton(R.drawable.ic_chevron_left, stringResource(R.string.back), onBack)
             }
-            Column(Modifier.weight(1f)) {
-                val row = chats.find { it.threadId == threadId }
-                Text(
-                    // A listed chat without a title is a new one.
-                    row?.displayTitle ?: stringResource(
-                        if (row != null || threadId == null) R.string.new_chat_title else R.string.chat_title,
-                    ),
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (state.isPrivate) {
-                    Text(stringResource(R.string.private_chat), style = MaterialTheme.typography.labelMedium)
-                }
-            }
+            val (words, listed) = chatTitle(chats.find { it.threadId == threadId }, threadId, field.draft.isPrivate)
+            ChatHeaderTitle(listed ?: stringResource(words), state.isPrivate, Modifier.weight(1f))
         }
         val uriHandler = rememberReplyUriHandler(open)
         val latest = latestReplyId(state.messages, busy)
@@ -352,6 +351,20 @@ private fun ChatContent(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
+                    if (newChatRow) {
+                        item(key = NEW_CHAT_ROW_KEY) {
+                            fun noteSaved(saved: Boolean) {
+                                field.note = if (saved) null else resources.getString(R.string.draft_not_saved)
+                            }
+                            NewChatRow(
+                                chatPersonas,
+                                field.draft.personaId,
+                                onPersona = { noteSaved(field.setPersona(it)) },
+                                isPrivate = field.draft.isPrivate,
+                                onPrivate = { noteSaved(field.setPrivate(it)) },
+                            )
+                        }
+                    }
                     if (state.loading) {
                         item(key = "loading") {
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -382,7 +395,7 @@ private fun ChatContent(
                     item(key = "end") { Spacer(Modifier.height(1.dp)) }
                 }
                 if (showNewChatEmpty(route is Route.NewChat, knownThread != null, state.messages.size, state.loading, working = activity)) {
-                    EmptyState(null, Modifier.align(Alignment.Center))
+                    NewChatEmpty(listState, Modifier.fillMaxSize())
                 }
             }
         }
@@ -393,15 +406,17 @@ private fun ChatContent(
                 ApprovalCard(it, session.approvals, showOpen = false, open, session::launch)
             }
             notices.forEach { SendNotice(it, session.sends, ::confirmMetered) }
-            QueuedMessages(state.queue, busy)
+            QueuedMessages(
+                state.queue,
+                busy,
+                onSteer = { session.launch { controller.steerQueued(it) } },
+                onEdit = { editing = it },
+                onRemove = { session.launch { controller.removeQueued(it) } },
+                onSendNow = { session.launch { controller.sendQueued() } },
+            )
         }
-        var stopFailed by remember { mutableStateOf(false) }
-        val error = if (stopFailed) stringResource(R.string.action_not_saved) else state.error?.let { problemWords(it).text() }
-        error?.let {
-            ErrorBanner(it) {
-                stopFailed = false
-                controller.dismissError()
-            }
+        state.error?.let { problemWords(it).text() }?.let {
+            ErrorBanner(it) { controller.dismissError() }
         }
         if (status == ConnectionStatus.Offline) {
             Text(
@@ -423,14 +438,7 @@ private fun ChatContent(
             onSend = { draft ->
                 controller.send(draftKey, draft)?.let { started = started + it }
             },
-            onStop = {
-                stopFailed = try {
-                    controller.stop()
-                    false
-                } catch (_: IOException) {
-                    true
-                }
-            },
+            onStop = stopper::tap,
             onAttach = { kind ->
                 when (kind) {
                     AttachKind.Photos ->
@@ -445,12 +453,27 @@ private fun ChatContent(
                 // Nothing of a draft is uploaded yet.
                 confirmMetered(bytesToUpload(draft.files, emptyMap(), nowMs = 0), proceed)
             },
-            reloadOn = session.sends.sends,
+            reloadOn = reloadOn,
             ownTurns = ownTurns,
             onPages = { pdf -> scope.launch { pagesInto(field, importer, pdf, resources) } },
             preview = importer::copyOf,
             controls = { ComposerControls(session.composer, busy, state.format, controller::setFormat) },
             focusRequests = askFocus,
+            canQueue = canQueue,
+            hasThread = threadId != null,
+            launch = session::launch,
+            enqueue = controller::enqueue,
+            onDraftReturned = session::draftReturned,
+            notes = session.notes,
+            learns = session.learns,
+            onLearn = controller::learn,
+        )
+    }
+    editing?.let { message ->
+        QueuedEditSheet(
+            message,
+            onSave = { text -> session.launch { controller.updateQueued(message.id, text) } },
+            onDismiss = { editing = null },
         )
     }
     meteredAsk?.let { ask ->
@@ -473,11 +496,42 @@ private fun ChatContent(
     }
 }
 
+/** A chat's title, with the crossed-out eye after it for a private chat. */
+@Composable
+internal fun ChatHeaderTitle(title: String, isPrivate: Boolean, modifier: Modifier = Modifier) {
+    Row(
+        modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (isPrivate) {
+            Icon(
+                painterResource(R.drawable.ic_eye_off),
+                contentDescription = stringResource(R.string.private_chat_switch),
+                Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 /** How long the answer bar's reveal outlines its form. */
 private const val FLASH_MS = 1200L
 
 /** A send waiting for the user to agree to upload [bytes] on a metered network. */
 private class MeteredAsk(val bytes: Long, val proceed: () -> Unit)
+
+/** Puts the queued text Stop took back after the draft, and notes [notSaved] if that could not be saved. */
+internal fun DraftField.appendStopped(text: String, notSaved: String) {
+    if (!appendAfter(text)) note = notSaved
+}
 
 /**
  * Adds what [imports] copy to [field]'s draft while there is room, and notes what was refused or left out.

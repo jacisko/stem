@@ -16,6 +16,7 @@ import sk.awantech.stem.core.wire.ChatMessage
 import sk.awantech.stem.core.wire.ChatQueueChanged
 import sk.awantech.stem.core.wire.GeneratedImageRef
 import sk.awantech.stem.core.wire.MessageAttachment
+import sk.awantech.stem.core.wire.QueuedChatMessage
 import sk.awantech.stem.core.wire.SourceRef
 import sk.awantech.stem.core.wire.StemJson
 import sk.awantech.stem.core.wire.TurnNotice
@@ -57,6 +58,11 @@ object ChatReducer {
                 r.settleIfGone(liveTurns, live)
             }
             is ChatInput.QueueLoaded -> r.s = r.s.copy(queue = input.items)
+            is ChatInput.QueueRowSteering -> r.updateRow(input.id) { it.copy(state = "steering") }
+            is ChatInput.QueueRowEdited -> r.updateRow(input.id) { it.copy(text = input.text) }
+            is ChatInput.QueueRowRemoved -> r.s = r.s.copy(queue = r.s.queue.filterNot { it.id == input.id })
+            ChatInput.QueueRowsTaken -> r.s = r.s.copy(queue = r.s.queue.filter { it.steering })
+            is ChatInput.Failed -> r.s = r.s.copy(error = input.problem)
             is ChatInput.LocalSend -> r.localSend(input.turnId, input.text, input.files)
             is ChatInput.SendAccepted -> r.accepted(input)
             is ChatInput.SendRemoved -> r.removed(input.turnId)
@@ -79,6 +85,10 @@ object ChatReducer {
             if (i < 0) return false
             messages = messages.toMutableList().also { it[i] = change(it[i]) }
             return true
+        }
+
+        fun updateRow(id: String, change: (QueuedChatMessage) -> QueuedChatMessage) {
+            s = s.copy(queue = s.queue.map { if (it.id == id) change(it) else it })
         }
 
         private fun reload() {

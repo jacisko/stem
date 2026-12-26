@@ -358,6 +358,16 @@ data class ServerSettings(
     }
 }
 
+// Personas
+
+@Serializable
+data class Persona(
+    val id: String,
+    val name: String,
+    /** True when a phone may start a chat as this persona. */
+    val clients: Boolean? = null,
+)
+
 // Pairing
 
 @Serializable
@@ -369,3 +379,11 @@ data class Credentials(
     // The default data class text would put the token into any log or crash report.
     override fun toString(): String = "Credentials(serverUrl=$serverUrl, deviceId=$deviceId)"
 }
+
+/** The answer to `memory:addNote`; [reason] says why a note was not saved. */
+@Serializable
+data class MemoryNoteResult(val saved: Boolean, val reason: String? = null)
+
+/** The answer to `skills:learn`; [message] says what happened, whether or not [ok]. */
+@Serializable
+data class SkillLearnResult(val ok: Boolean, val message: String)

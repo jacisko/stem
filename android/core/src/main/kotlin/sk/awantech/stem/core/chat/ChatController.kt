@@ -3,24 +3,36 @@ package sk.awantech.stem.core.chat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import sk.awantech.stem.core.AttachmentFiles
+import sk.awantech.stem.core.EventLog
+import sk.awantech.stem.core.NoEventLog
 import sk.awantech.stem.core.attach.names
 import sk.awantech.stem.core.compose.DEFAULT_CHAT_FORMAT
 import sk.awantech.stem.core.compose.TurnSettings
 import sk.awantech.stem.core.net.Connection
 import sk.awantech.stem.core.net.ConnectionStatus
+import sk.awantech.stem.core.net.Problem
 import sk.awantech.stem.core.net.StemClient
 import sk.awantech.stem.core.net.StemFailure
+import sk.awantech.stem.core.send.FileUploader
 import sk.awantech.stem.core.send.SendManager
 import sk.awantech.stem.core.send.SendStatus
 import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.ChatHistory
 import sk.awantech.stem.core.wire.QueuedChatMessage
+import sk.awantech.stem.core.wire.SkillLearnResult
 import java.io.IOException
 import java.util.UUID
 
@@ -38,8 +50,11 @@ class ChatController(
     private val sends: SendManager,
     private val chatList: ChatListStore,
     private val scope: CoroutineScope,
-    /** Whether the server may have a chat queue; an older one refuses the call. */
-    private val queueAvailable: () -> Boolean = { true },
+    /** The server's channels; empty until they are known. An older server has no chat queue. */
+    private val channels: StateFlow<Set<String>> = MutableStateFlow(emptySet()),
+    uploader: FileUploader? = null,
+    files: AttachmentFiles? = null,
+    private val log: EventLog = NoEventLog,
     /** The composer's settings, asked for at each send. */
     private val turnSettings: (newChat: Boolean) -> TurnSettings = { TurnSettings.NONE },
 ) {
@@ -50,6 +65,25 @@ class ChatController(
 
     /** Running here or anywhere: another device's turn also blocks sending. */
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    /**
+     * Whether a message sent while the reply runs can wait on the server. False
+     * while the channels are unknown, on an older server, and for a new chat
+     * until its first turn has made it a chat.
+     */
+    val canQueue: StateFlow<Boolean> = combine(channels, _state.map { it.threadId }, ::queueable)
+        .stateIn(scope, SharingStarted.WhileSubscribed(), queueable(channels.value, _state.value.threadId))
+
+    private val queue = ChatQueueActions(
+        client,
+        ::dispatch,
+        threadId = { _state.value.threadId },
+        loadQueue = ::loadQueue,
+        turnSettings = turnSettings,
+        uploader = uploader,
+        files = files,
+        log = log,
+    )
 
     /** The stream and send subscriptions while the chat is on screen. */
     private var subscription: Job? = null
@@ -65,6 +99,8 @@ class ChatController(
         var shown: Boolean,
         /** The format it asks a new chat to have. */
         val format: String,
+        /** Whether it asks a new chat to be private. */
+        val isPrivate: Boolean = false,
         /** [SendManager.sends] has listed it at least once. */
         var seen: Boolean = false,
     )
@@ -73,6 +109,9 @@ class ChatController(
 
     /** The format of the latest send on its way, which is the one a chat it makes will have. */
     private var sentFormat = DEFAULT_CHAT_FORMAT
+
+    /** The privacy of that same send. */
+    private var sentPrivate = false
 
     private fun initialState(threadId: String?): ChatState {
         val row = threadId?.let { id -> chatList.chats.value.firstOrNull { it.threadId == id } }
@@ -155,7 +194,7 @@ class ChatController(
                 // Followed by its first id, as [onSends] looks it up; its bubble comes back once it is on its way.
                 val first = waiting.replaces ?: waiting.turnId
                 // Only a chat that exists has components, so no chat is made by this send.
-                if (first !in followed) followed[first] = Followed(waiting.turnId, shown = false, DEFAULT_CHAT_FORMAT)
+                if (first !in followed) followed[first] = Followed(waiting.turnId, shown = false, DEFAULT_CHAT_FORMAT, isPrivate = false)
                 sends.sendAgain(waiting.turnId)
                 waiting.turnId
             } else {
@@ -175,27 +214,75 @@ class ChatController(
         val settings = turnSettings(s.threadId == null)
         val turnId = sends.send(draftKey, draft, s.threadId, folderId, known, settings, restoreOnRefuse)
         sentFormat = settings.format ?: DEFAULT_CHAT_FORMAT
-        followed[turnId] = Followed(turnId, shown = true, sentFormat)
+        sentPrivate = draft.isPrivate
+        followed[turnId] = Followed(turnId, shown = true, sentFormat, sentPrivate)
         dispatch(ChatInput.LocalSend(turnId, draft.text, draft.files.names()))
         return turnId
     }
 
-    /** Stops a send still on its way; otherwise interrupts the turn running in this chat. */
-    fun stop() {
+    /**
+     * Saves a skill from the chat's last turn. The request runs in [scope], so it
+     * goes on when the caller is cancelled, and is never repeated.
+     */
+    suspend fun learn(focus: String?): LearnResult {
+        val id = _state.value.threadId
+            ?: return LearnResult.Message("Send a message first — /learn saves a skill from the last turn.")
+        log.log("learn", mapOf("threadId" to id))
+        val args = listOf(JsonPrimitive(id), focus?.takeUnless { it.isBlank() }?.let(::JsonPrimitive) ?: JsonNull)
+        return scope.async {
+            try {
+                LearnResult.Message(client.call(Channels.SKILLS_LEARN, args, SkillLearnResult.serializer()).message)
+            } catch (e: StemFailure) {
+                LearnResult.Failed(e.problem)
+            }
+        }.await()
+    }
+
+    /**
+     * Sends [draft] while the reply runs: it waits on the server and goes out
+     * with the next turn, or ([steer]) is handed to the running turn. False
+     * when it did not go and the draft should stay.
+     */
+    suspend fun enqueue(draft: Draft, steer: Boolean): Boolean = queue.enqueue(draft, steer)
+
+    suspend fun steerQueued(id: String) = queue.steer(id)
+
+    suspend fun updateQueued(id: String, text: String) = queue.update(id, text)
+
+    suspend fun removeQueued(id: String) = queue.remove(id)
+
+    /** Sends what the queue holds; after a Stop it waits for this. */
+    suspend fun sendQueued() = queue.sendNow()
+
+    /**
+     * Stops the reply: first takes back the messages still queued behind it,
+     * then stops a send still on its way, or else interrupts the turn running
+     * in this chat. Returns the taken text, for the composer. Failures go to
+     * the chat's error.
+     */
+    suspend fun stop(): String? {
+        // Taken first, so that the reply is less likely to end in between and the queue go out as a new turn.
+        val taken = if (queueable(channels.value, _state.value.threadId)) queue.take() else null
         val open = followed.values.firstOrNull { it.shown }?.turnId ?: openSend(_state.value.threadId)
         if (open != null) {
-            sends.stop(open)
-            return
-        }
-        val turn = stoppableTurn() ?: return
-        scope.launch {
             try {
-                client.run(Channels.BACKEND_INTERRUPT_TURN, listOf(JsonPrimitive(turn)))
-            } catch (e: StemFailure) {
-                _state.value = _state.value.copy(error = e.problem)
+                sends.stop(open)
+            } catch (_: IOException) {
+                dispatch(ChatInput.Failed(Problem.NotSavedOnPhone))
             }
+            return taken
         }
+        val turn = stoppableTurn() ?: return taken
+        try {
+            client.run(Channels.BACKEND_INTERRUPT_TURN, listOf(JsonPrimitive(turn)))
+        } catch (e: StemFailure) {
+            dispatch(ChatInput.Failed(e.problem))
+        }
+        return taken
     }
+
+    private fun queueable(channels: Set<String>, threadId: String?): Boolean =
+        Channels.CHATS_ENQUEUE in channels && threadId != null
 
     /** Live events first, then the server's snapshot, then what this phone just sent. */
     private fun stoppableTurn(): String? {
@@ -231,7 +318,7 @@ class ChatController(
             connection.status.value == ConnectionStatus.Live,
         )
         // The first turn made the chat, in the format and privacy it was sent with.
-        if (before.threadId == null && next.threadId != null) next = next.copy(format = sentFormat, isPrivate = false)
+        if (before.threadId == null && next.threadId != null) next = next.copy(format = sentFormat, isPrivate = sentPrivate)
         _state.value = next
         _busy.value = busy(next)
         effects.forEach(::run)
@@ -263,7 +350,8 @@ class ChatController(
 
     private suspend fun loadQueue() {
         val id = _state.value.threadId ?: return
-        if (!queueAvailable()) return
+        // Until the channels are known the queue is asked for anyway.
+        if (channels.value.isNotEmpty() && Channels.CHATS_ENQUEUE !in channels.value) return
         val items = try {
             client.call(Channels.CHATS_QUEUE_LIST, listOf(JsonPrimitive(id)), ListSerializer(QueuedChatMessage.serializer()))
         } catch (_: StemFailure) {
@@ -289,8 +377,11 @@ class ChatController(
                 continue
             }
             f.seen = true
-            // An older send, sent again after a newer one, brings its own format back.
-            if (status !is SendStatus.AskUser && status !is SendStatus.Refused) sentFormat = f.format
+            // An older send, sent again after a newer one, brings its own format and privacy back.
+            if (status !is SendStatus.AskUser && status !is SendStatus.Refused) {
+                sentFormat = f.format
+                sentPrivate = f.isPrivate
+            }
             val turnId = status.turnId
             if (turnId != f.turnId) {
                 val old = f.turnId

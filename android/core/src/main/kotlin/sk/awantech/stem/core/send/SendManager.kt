@@ -193,6 +193,9 @@ class SendManager(
                 serviceTier = settings.serviceTier,
                 // The format counts only on the turn that makes the chat.
                 format = if (newChat) settings.format ?: DEFAULT_CHAT_FORMAT else null,
+                // So do the persona and privacy; absent means none and not private.
+                private = true.takeIf { newChat && draft.isPrivate },
+                personaId = draft.personaId.takeIf { newChat },
             ),
             draftKey = draftKey,
             draftId = draft.id,
@@ -324,14 +327,14 @@ class SendManager(
          */
         private suspend fun prepare(): Boolean {
             val uploader = uploader ?: run {
-                refuse(Problem.Server("Attachments are not available"))
+                refuse(ATTACHMENTS_UNAVAILABLE)
                 return false
             }
             publish(SendStatus.Sending(record.turnId, text, record.input.threadId, files = files))
-            val prepared = uploader.prepare(record, clock::nowMs) {
+            val prepared = uploader.prepare(record, clock::nowMs, save = {
                 record = it
                 records.save(it)
-            }
+            })
             when (prepared) {
                 is Prepared.Ready -> {
                     val now = clock.nowMs()
@@ -344,7 +347,7 @@ class SendManager(
                     // Only the attachments still on the phone go back to the field.
                     val kept = record.entries.filter { entry -> entry.uploadFiles().none { it.id in prepared.ids } }
                     record = record.copy(entries = kept)
-                    refuse(Problem.Server("A file is no longer on this phone"))
+                    refuse(FILE_NOT_ON_PHONE)
                 }
                 is Prepared.Refused -> refuse(prepared.problem)
                 Prepared.Failed -> ask(record, AskReason.UploadFailed, record.input.threadId)
@@ -434,7 +437,13 @@ class SendManager(
                     val id = newTurnId()
                     val fresh = record.copy(
                         turnId = id,
-                        input = record.input.copy(turnId = id, threadId = found.threadId, format = null),
+                        input = record.input.copy(
+                            turnId = id,
+                            threadId = found.threadId,
+                            format = null,
+                            private = null,
+                            personaId = null,
+                        ),
                         knownThreadIds = null,
                         firstAttemptMs = clock.nowMs(),
                         state = State.Sending,

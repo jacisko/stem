@@ -28,6 +28,37 @@ class WordsTest {
         assertEquals(Words(R.string.error_unreachable, listOf("timeout")), problemWords(Problem.Unreachable("timeout")))
     }
 
+    @Test fun aRefusedSteerSaysTheMessageStaysQueued() {
+        assertEquals(Words(R.string.error_steer_refused), problemWords(Problem.SteerRefused))
+        assertString(
+            "error_steer_refused",
+            "Couldn\\'t steer it into this reply, so it stays queued and goes out when the reply ends.",
+        )
+    }
+
+    @Test fun anEditThatCameTooLateSaysTheMessageWentOut() {
+        assertEquals(Words(R.string.error_queued_already_sent), problemWords(Problem.QueuedAlreadySent))
+        assertString("error_queued_already_sent", "That message already went out, so it wasn\\'t changed.")
+    }
+
+    @Test fun takenBackAttachmentsAskToBeAttachedAgain() {
+        assertEquals(Words(R.string.error_queued_files_not_returned), problemWords(Problem.QueuedFilesNotReturned))
+        assertString(
+            "error_queued_files_not_returned",
+            "Queued attachments can\\'t come back into the composer; attach them again.",
+        )
+    }
+
+    @Test fun anActionThatCouldNotBeSavedAsksToTryAgain() {
+        assertEquals(Words(R.string.action_not_saved), problemWords(Problem.NotSavedOnPhone))
+        assertString("action_not_saved", "Couldn\\'t save on this phone. Try again.")
+    }
+
+    private fun assertString(name: String, text: String) {
+        val strings = File("src/main/res/values/strings.xml").readText()
+        assertTrue(name, strings.contains("""<string name="$name">$text</string>"""))
+    }
+
     @Test fun aTurnThatFailedNamesTheErrorWhenThereIsOne() {
         assertEquals(Words(R.string.reply_failed_because, listOf("boom")), noticeWords(TurnNotice.Failed("boom")))
         assertEquals(Words(R.string.reply_failed), noticeWords(TurnNotice.Failed(null)))

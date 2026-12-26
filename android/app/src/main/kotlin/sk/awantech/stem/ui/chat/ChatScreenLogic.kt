@@ -11,6 +11,7 @@ import sk.awantech.stem.core.mdx.FormInMessage
 import sk.awantech.stem.core.mdx.ReplyNode
 import sk.awantech.stem.core.send.SendStatus
 import sk.awantech.stem.core.wire.ChatMessage
+import sk.awantech.stem.core.wire.ChatSummary
 
 // What the chat screen and its parts work out, apart from drawing it.
 
@@ -69,8 +70,7 @@ internal data class ChatForm(val row: Int, val form: FormInMessage, val folded: 
 
 /**
  * The forms of the replies in [messages], in chat order and, within a reply, in the order they are
- * written: the order [sk.awantech.stem.core.mdx.activeForm] needs to find the newest. [nodesOf]
- * gives a reply's parsed nodes. A form's message is known by [stableMessageId].
+ * written. [nodesOf] gives a reply's parsed nodes. A form's message is known by [stableMessageId].
  */
 internal fun formsInChat(
     threadId: String,
@@ -98,9 +98,14 @@ private fun forms(nodes: List<ReplyNode>, folded: Boolean): List<Pair<ComponentS
  * The forms the answer bar can answer: each one a reply shows as it draws, and each folded one
  * that has been drawn since, by [FormInMessage.draftKey] in [shown]. A form joins the bar once the
  * user could see it, and stays when its section is closed again.
+ *
+ * [shown] iterates in the order the forms were first drawn. The result is in the order
+ * [sk.awantech.stem.core.mdx.activeForm] needs: replies in chat order and, within a reply, the form
+ * first drawn last at the end, ahead of which those not drawn yet keep their written order.
  */
 internal fun barForms(forms: List<ChatForm>, shown: Set<String>): List<ChatForm> =
     forms.filter { !it.folded || it.form.draftKey in shown }
+        .sortedWith(compareBy({ it.row }, { shown.indexOf(it.form.draftKey) }))
 
 /** Whether the list is close enough to its end to keep following what arrives there. */
 internal fun nearEnd(lastIndex: Int, lastBottom: Int, total: Int, viewportEnd: Int, slack: Int): Boolean =
@@ -111,6 +116,19 @@ internal fun showActivity(busy: Boolean, label: ActivityLabel?, notices: List<Se
     !(label == ActivityLabel.Sending && notices.any { it is SendStatus.Sending }) &&
     // A chat opened again while its send is on its way has nothing to add to the notice.
     !(label == null && notices.any { it is SendStatus.Sending || it is SendStatus.Checking })
+
+/**
+ * The chat's header: the title it is listed under, which goes first, and the words to use without
+ * one. A listed chat without a title is a new one.
+ */
+internal fun chatTitle(row: ChatSummary?, threadId: String?, draftPrivate: Boolean): Pair<Int, String?> {
+    val words = when {
+        threadId == null && draftPrivate -> R.string.new_private_chat_title
+        row != null || threadId == null -> R.string.new_chat_title
+        else -> R.string.chat_title
+    }
+    return words to row?.displayTitle
+}
 
 /** The line over the queued messages; null when it has to name their number. */
 @StringRes

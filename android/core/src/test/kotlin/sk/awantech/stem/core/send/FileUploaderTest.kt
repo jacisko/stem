@@ -76,10 +76,10 @@ class FileUploaderTest {
         connection.status.first { it == ConnectionStatus.Live }
     }
 
-    private suspend fun prepare(record: SendRecord): Prepared = uploader.prepare(record, clock::nowMs) {
+    private suspend fun prepare(record: SendRecord): Prepared = uploader.prepare(record, clock::nowMs, save = {
         saved.add(it.uploads)
         onSave()
-    }
+    })
 
     private fun attached(id: String, name: String = "$id.png", mime: String = "image/png"): AttachedFile {
         files.put(id, "bytes of $id".toByteArray())
@@ -184,6 +184,18 @@ class FileUploaderTest {
 
         assertTrue(prepared.await() is Prepared.Ready)
         assertEquals(listOf(2_000L), pauses)
+    }
+
+    @Test fun noWaitForLiveFailsAtOnceOffline() = test(live = false) {
+        server.failNextUploads(1)
+
+        val prepared = uploader.prepare(record(attached("a")), clock::nowMs, save = {}, waitForLive = false)
+
+        assertEquals(Prepared.Failed, prepared)
+        assertEquals(1, server.uploadCount())
+        assertEquals(emptyList<Long>(), pauses)
+        assertTrue(events("upload.retry").isEmpty())
+        assertEquals(500L, events("upload.failed").single().numbers["status"])
     }
 
     @Test fun tooLargeIsRefused() = test {

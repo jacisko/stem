@@ -30,6 +30,12 @@ sealed interface Prepared {
     data class Refused(val problem: Problem) : Prepared
 }
 
+/** What the user is told when the files of a message can't be uploaded at all. */
+internal val ATTACHMENTS_UNAVAILABLE = Problem.Server("Attachments are not available")
+
+/** What the user is told when the copy of an attached file is gone. */
+internal val FILE_NOT_ON_PHONE = Problem.Server("A file is no longer on this phone")
+
 /** Gets the files of a send onto the server. */
 class FileUploader(
     private val client: StemClient,
@@ -40,9 +46,15 @@ class FileUploader(
 ) {
     /**
      * Uploads what has no fresh upload, in order. [save] gets the record after
-     * each file, so that a restart uploads only what is left.
+     * each file, so that a restart uploads only what is left. Without
+     * [waitForLive], a file that does not get through is not tried again.
      */
-    suspend fun prepare(record: SendRecord, nowMs: () -> Long, save: (SendRecord) -> Unit): Prepared {
+    suspend fun prepare(
+        record: SendRecord,
+        nowMs: () -> Long,
+        save: (SendRecord) -> Unit,
+        waitForLive: Boolean = true,
+    ): Prepared {
         val wanted = record.entries.uploadFiles()
         if (wanted.isEmpty()) return Prepared.Ready(record)
         val found = wanted.map { files.file(it.id) }
@@ -59,7 +71,7 @@ class FileUploader(
             repeat(2) {
                 wanted.forEachIndexed { index, file ->
                     if (isStale(file)) {
-                        val handle = upload(record.turnId, index, file, copies[index])
+                        val handle = upload(record.turnId, index, file, copies[index], waitForLive)
                         current = current.copy(uploads = current.uploads + (file.id to Upload(handle, nowMs())))
                         save(current)
                     }
@@ -82,7 +94,7 @@ class FileUploader(
     }
 
     /** The file's handle; throws the last failure once no further try is due. */
-    private suspend fun upload(turnId: String, index: Int, file: AttachedFile, copy: File): String {
+    private suspend fun upload(turnId: String, index: Int, file: AttachedFile, copy: File, retry: Boolean): String {
         var failures = 0
         while (true) {
             try {
@@ -90,7 +102,7 @@ class FileUploader(
                 note("upload.ok", turnId, index, file, status = 200)
                 return handle
             } catch (e: StemFailure) {
-                val wait = RETRY_PAUSES_MS.getOrNull(failures++).takeIf { e is StemFailure.Unknown }
+                val wait = RETRY_PAUSES_MS.getOrNull(failures++).takeIf { retry && e is StemFailure.Unknown }
                 note(if (wait == null) "upload.failed" else "upload.retry", turnId, index, file, httpStatus(e))
                 if (wait == null) throw e
                 connection.status.first { it == ConnectionStatus.Live }

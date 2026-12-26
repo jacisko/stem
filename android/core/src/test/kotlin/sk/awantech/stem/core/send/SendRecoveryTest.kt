@@ -5,6 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import sk.awantech.stem.core.chat.Draft
+import sk.awantech.stem.core.fake.StartMode
 import sk.awantech.stem.core.send.SendRecord.AskReason
 import sk.awantech.stem.core.send.SendRecord.State
 import sk.awantech.stem.core.wire.StartTurnInput
@@ -91,6 +92,31 @@ class SendRecoveryTest : SendTestBed() {
         settleQuietly()
         assertEquals(listOf(asked), records.all())
         assertTrue(startTurns().isEmpty())
+    }
+
+    private val refusal = StartMode.Status(400, """{"ok":false,"error":"Not allowed"}""")
+
+    @Test fun refusedPrivateSendWithoutStoredDraftRestoresChoices() = test {
+        server.startMode = refusal
+        records.save(record.copy(input = record.input.copy(personaId = "p1", private = true)))
+        manager.start()
+        awaitStatus<SendStatus.Refused>(turnId)
+        val restored = drafts.load(NEW)!!
+        assertEquals(TEXT, restored.text)
+        assertEquals("p1", restored.personaId)
+        assertTrue(restored.isPrivate)
+    }
+
+    @Test fun refusedSendKeepsStoredDraftsPrivate() = test {
+        server.startMode = refusal
+        records.save(record)
+        drafts.save(NEW, Draft("d2", "next", personaId = "p2", isPrivate = true))
+        manager.start()
+        awaitStatus<SendStatus.Refused>(turnId)
+        val restored = drafts.load(NEW)!!
+        assertEquals("$TEXT\nnext", restored.text)
+        assertEquals("p2", restored.personaId)
+        assertTrue(restored.isPrivate)
     }
 
     /** Gives a check that should not happen the time to happen. */

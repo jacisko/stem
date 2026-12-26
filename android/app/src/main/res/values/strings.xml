@@ -21,6 +21,9 @@
     <string name="error_not_url">That server address isn\'t a URL</string>
     <string name="error_not_https">Use the https address of your server</string>
     <string name="error_approval_expired">That request expired or was answered elsewhere — the command did not run.</string>
+    <string name="error_steer_refused">Couldn\'t steer it into this reply, so it stays queued and goes out when the reply ends.</string>
+    <string name="error_queued_already_sent">That message already went out, so it wasn\'t changed.</string>
+    <string name="error_queued_files_not_returned">Queued attachments can\'t come back into the composer; attach them again.</string>
     <string name="pair_action">Pair</string>
 
     <string name="unpaired_title">This phone was unpaired</string>
@@ -62,6 +65,9 @@
     <string name="delete_chat_title">Delete “%1$s”?</string>
     <string name="delete_chat_message">The chat is removed from your Stem.</string>
     <string name="private_chat">Private</string>
+    <string name="private_chat_switch">Private chat</string>
+    <string name="private_chat_subtitle">Nothing from it goes into memory, and memory isn\'t used.</string>
+    <string name="new_private_chat_title">New private chat</string>
     <string name="yesterday">Yesterday</string>
     <string name="folder_deleted">Folder deleted</string>
     <string name="no_chats">No chats</string>
@@ -117,8 +123,25 @@
     <string name="verbatim" translatable="false">%1$s</string>
     <string name="message_placeholder">Message</string>
     <string name="new_chat_placeholder">Ask anything</string>
+    <string name="talk_to">Talk to</string>
+    <string name="persona_stem">Stem</string>
     <string name="send">Send</string>
     <string name="stop">Stop</string>
+    <string name="slash_note_hint">Save a note to memory</string>
+    <string name="slash_learn_hint">Save a skill from the last turn</string>
+    <string name="note_to_memory">Note to memory</string>
+    <string name="back_to_message">Back to message</string>
+    <string name="learn_from_last_turn">Learn a skill from the last turn</string>
+    <string name="learning">Learning…</string>
+    <string name="save_note">Save note</string>
+    <string name="note_saved">Saved to memory</string>
+    <string name="note_empty">Nothing to save</string>
+    <string name="note_disabled">Memory is off — turn it on in Settings</string>
+    <string name="note_secret">That looks like a secret, so it wasn\'t saved</string>
+    <string name="note_image">Couldn\'t save that picture</string>
+    <string name="note_not_saved">Not saved</string>
+    <string name="note_too_large">That note is too large to save</string>
+    <string name="note_pictures_only">Notes take pictures only, not files</string>
     <string name="back">Back</string>
     <string name="copy_reply">Copy reply</string>
     <string name="draft_not_saved">Couldn\'t save your draft on this phone.</string>
@@ -173,6 +196,8 @@
     <string name="size_mb">%1$d MB</string>
     <string name="edit">Edit</string>
     <string name="discard">Discard</string>
+    <string name="queue_message">Queue message</string>
+    <string name="queue_message_hint">Sends when the reply ends. Hold to steer it into the reply now.</string>
     <string name="queue_steering">Steering into this reply</string>
     <string name="queue_held">Queued — waiting for you to send</string>
     <string name="queue_one">Queued — sends when the reply ends</string>
@@ -181,6 +206,12 @@
         <item quantity="other">%1$d queued — they go out together when the reply ends</item>
     </plurals>
     <string name="queue_steering_row">Steering — Stem reads it at its next step</string>
+    <string name="steer_now">Steer now</string>
+    <string name="send_when_reply_ends">Send when the reply ends</string>
+    <string name="remove">Remove</string>
+    <string name="queued_message">Queued message</string>
+    <string name="send_now">Send now</string>
+    <string name="save">Save</string>
     <plurals name="attachment_count">
         <item quantity="one">%1$d attachment</item>
         <item quantity="other">%1$d attachments</item>

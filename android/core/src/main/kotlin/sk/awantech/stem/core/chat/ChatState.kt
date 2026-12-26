@@ -59,6 +59,19 @@ sealed interface ChatInput {
 
     data class QueueLoaded(val items: List<QueuedChatMessage>) : ChatInput
 
+    /** Queued message [id] was handed to the running turn. */
+    data class QueueRowSteering(val id: String) : ChatInput
+
+    data class QueueRowEdited(val id: String, val text: String) : ChatInput
+
+    data class QueueRowRemoved(val id: String) : ChatInput
+
+    /** The queued messages were taken back off the server; steering ones stay with their turn. */
+    data object QueueRowsTaken : ChatInput
+
+    /** Something the user asked for in this chat did not work. */
+    data class Failed(val problem: Problem) : ChatInput
+
     /** The user sent [text] as turn [turnId]; its bubble shows before the server answers. */
     data class LocalSend(val turnId: String, val text: String, val files: List<String> = emptyList()) : ChatInput
 

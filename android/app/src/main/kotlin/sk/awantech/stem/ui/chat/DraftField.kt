@@ -1,8 +1,12 @@
 package sk.awantech.stem.ui.chat
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import sk.awantech.stem.core.DraftStore
 import sk.awantech.stem.core.attach.AttachedFile
@@ -15,6 +19,33 @@ import java.util.UUID
 internal const val NEW_CHAT_DRAFT = "chat:new"
 
 /**
+ * Marks a draft that text came back into without a send record: what Stop took back from the queue
+ * ([DraftField.appendAfter]), or a message that could not be queued ([DraftField.sendAsync]). The id
+ * of the draft it came from follows.
+ */
+private const val QUEUE_MARK = "queue:"
+
+/**
+ * The screen's field, first stored under [key]. A draft with nothing typed or attached is not stored,
+ * so a new chat's persona and privacy are also kept in the saved state, which lasts when the screen
+ * is built again.
+ */
+@Composable
+internal fun rememberDraftField(key: String, drafts: DraftStore): DraftField =
+    rememberSaveable(drafts, saver = newChatChoices(key, drafts)) { DraftField(key, drafts) }
+
+private fun newChatChoices(key: String, drafts: DraftStore): Saver<DraftField, Any> = listSaver(
+    save = { field -> if (field.isNewChat) listOf(field.draft.personaId, field.draft.isPrivate) else emptyList() },
+    restore = { (personaId, isPrivate) ->
+        DraftField(key, drafts).also { field ->
+            if (!field.isNewChat) return@also
+            if (field.draft.personaId == null) (personaId as String?)?.let(field::setPersona)
+            if (isPrivate == true) field.setPrivate(true)
+        }
+    },
+)
+
+/**
  * What the composer holds, and its copy in [drafts]. The store is also written
  * by sends, which take a draft when it goes out and give its text back when it
  * does not get through.
@@ -24,7 +55,9 @@ internal class DraftField(
     private val drafts: DraftStore,
     private val newId: () -> String = { UUID.randomUUID().toString() },
 ) {
-    private var key = key
+    /** Where the draft is stored: the chat it belongs to. */
+    var key = key
+        private set
 
     /** Whether this is the draft of a chat that has not started yet. */
     val isNewChat: Boolean get() = key == NEW_CHAT_DRAFT
@@ -48,6 +81,18 @@ internal class DraftField(
         return save()
     }
 
+    /** The persona a new chat starts with; null for none. False when not saved, as for [edit]. */
+    fun setPersona(id: String?): Boolean {
+        draft = draft.copy(personaId = id)
+        return save()
+    }
+
+    /** Whether a new chat is private. False when not saved, as for [edit]. */
+    fun setPrivate(on: Boolean): Boolean {
+        draft = draft.copy(isPrivate = on)
+        return save()
+    }
+
     /**
      * Starts the text with [text] unless it already does, and has the caret put at the end. False when
      * the change could not be saved, as for [edit].
@@ -55,6 +100,47 @@ internal class DraftField(
     fun prefix(text: String): Boolean {
         caretToEnd++
         return draft.text.startsWith(text) || edit(text + draft.text)
+    }
+
+    /**
+     * Puts [text] after what the chat's draft holds, a blank line between, and has the caret put at the
+     * end. False when the change could not be saved, as for [edit].
+     */
+    fun appendAfter(text: String): Boolean {
+        caretToEnd++
+        // The store, not this field, has the latest text if the chat was left and opened again.
+        val latest = drafts.load(key) ?: draft
+        val current = latest.text.trim()
+        // The new id and the mark make any other field on this chat take it up in [adoptRestored].
+        draft = latest.copy(
+            id = newId(),
+            text = if (current.isEmpty()) text else "$current\n\n$text",
+            restoredFromTurnId = QUEUE_MARK + latest.id,
+        )
+        return save()
+    }
+
+    /**
+     * Whether the draft is still the one with [id], or one that [QUEUE_MARK] names as coming from it:
+     * that draft with what Stop took back from the queue after it, or the text of an enqueue of [id]
+     * that failed. A draft that came back from a failed send is another one.
+     */
+    fun continues(id: String): Boolean = draft.id == id || draft.restoredFromTurnId == QUEUE_MARK + id
+
+    /**
+     * The ids for which [continues] holds: the draft's own, and the one [QUEUE_MARK] names, before Stop put
+     * queued text back or before an enqueue failed.
+     */
+    fun ownIds(): List<String> {
+        val before = draft.restoredFromTurnId?.takeIf { it.startsWith(QUEUE_MARK) }?.removePrefix(QUEUE_MARK)
+        return listOfNotNull(draft.id, before)
+    }
+
+    /** Empties the field; [keepMeta] leaves the persona and privacy. False when not saved, as for [edit]. */
+    fun clear(keepMeta: Boolean): Boolean {
+        val old = draft
+        draft = if (keepMeta) Draft(newId(), personaId = old.personaId, isPrivate = old.isPrivate) else Draft(newId())
+        return save()
     }
 
     /** False when the change could not be saved, as for [edit]. */
@@ -68,8 +154,9 @@ internal class DraftField(
 
     /**
      * Hands the trimmed draft to [onSend] and empties the field if the send took
-     * it from the store. False when it did not go: there is nothing to send, there
-     * are too many attachments, or the phone could not save it.
+     * it from the store; the persona and privacy stay. False when it did not go:
+     * there is nothing to send, there are too many attachments, or the phone
+     * could not save it.
      */
     fun send(onSend: (Draft) -> Unit): Boolean {
         val typed = draft
@@ -88,10 +175,45 @@ internal class DraftField(
             draft = typed
             save()
         } else {
-            draft = left ?: Draft(newId())
+            draft = left ?: freshAfter(typed)
         }
         return true
     }
+
+    /**
+     * As [send], for a send that leaves no record in the store: the field empties
+     * at once, and when [onSend] answers false the text and files go back in front
+     * of what the chat's draft holds by then. False when it did not go.
+     */
+    suspend fun sendAsync(onSend: suspend (Draft) -> Boolean): Boolean {
+        val typed = draft
+        if (typed.isEmpty || !fits(typed.files)) return false
+        val sentKey = key
+        draft = freshAfter(typed)
+        save()
+        if (onSend(typed.copy(text = typed.text.trim()))) return true
+        // The store, not this field, has the latest text if the chat was left and opened again.
+        // It still has the taken draft itself if emptying it could not be saved.
+        val since = drafts.load(sentKey)?.takeIf { it.id != typed.id } ?: freshAfter(typed)
+        val merged = mergeInFront(typed.text, typed.files, since)
+        // The new id and the mark make any other field on this chat take it up in [adoptRestored].
+        val restored = since.copy(
+            id = newId(),
+            text = merged.text,
+            files = merged.files,
+            restoredFromTurnId = QUEUE_MARK + typed.id,
+        )
+        if (key == sentKey) draft = restored
+        try {
+            drafts.save(sentKey, restored)
+        } catch (_: IOException) {
+            // The field still shows it.
+        }
+        return false
+    }
+
+    /** The empty draft that follows [sent]; the persona and privacy stay. */
+    private fun freshAfter(sent: Draft) = Draft(newId(), personaId = sent.personaId, isPrivate = sent.isPrivate)
 
     /**
      * Shows the text and files a send gave back. A new chat's send returns it to the new

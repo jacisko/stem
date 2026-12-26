@@ -119,13 +119,31 @@ private fun SwitchChip(
     set: (Boolean) -> Unit,
     enabled: Boolean = true,
 ) {
-    val colors = MaterialTheme.colorScheme
-    FilterChip(
+    PillChip(
+        stringResource(label),
         selected = on,
         onClick = { set(!on) },
-        label = { Text(stringResource(label)) },
         enabled = enabled,
         leadingIcon = icon?.let { { ChipIcon(it) } },
+    )
+}
+
+/** A round chip, filled with the accent while selected. */
+@Composable
+internal fun PillChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    leadingIcon: (@Composable () -> Unit)? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        enabled = enabled,
+        leadingIcon = leadingIcon,
         shape = CircleShape,
         colors = FilterChipDefaults.filterChipColors(
             containerColor = colors.surfaceVariant,

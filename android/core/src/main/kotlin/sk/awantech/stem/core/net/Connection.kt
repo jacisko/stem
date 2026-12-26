@@ -27,6 +27,7 @@ import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import sk.awantech.stem.core.EventLog
+import sk.awantech.stem.core.NoEventLog
 import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.Credentials
 import sk.awantech.stem.core.wire.ExecApprovalRequest
@@ -35,10 +36,6 @@ import sk.awantech.stem.core.wire.StemJson
 import sk.awantech.stem.core.wire.obj
 import sk.awantech.stem.core.wire.str
 import java.io.IOException
-
-private object NoLog : EventLog {
-    override fun log(event: String, ids: Map<String, String>, numbers: Map<String, Long>) = Unit
-}
 
 /** What arrives on `/events`, after framing. */
 sealed interface StreamEvent {
@@ -68,7 +65,7 @@ class Connection(
     private val scope: CoroutineScope,
     private val http: OkHttpClient = HttpClients.events(),
     /** Names and counts only: nothing a frame says reaches the log. */
-    private val log: EventLog = NoLog,
+    private val log: EventLog = NoEventLog,
     private val pause: suspend (Long) -> Unit = { delay(it) },
 ) {
     private val _status = MutableStateFlow(ConnectionStatus.Connecting)

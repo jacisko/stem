@@ -90,11 +90,7 @@ class StemClient(
     }
 
     private suspend fun rpc(channel: String, args: List<JsonElement>, discardResult: Boolean): JsonElement {
-        val body = buildJsonObject {
-            put("channel", channel)
-            put("args", JsonArray(args))
-        }
-        val request = authorized("rpc").post(OneShotJson(body))
+        val request = authorized("rpc").post(OneShotJson(rpcBody(channel, args)))
         // The server leaves the answer out (older servers send it anyway).
         if (discardResult) request.header("X-Stem-Result", "none")
         return accept(channel, http.answer(request.build()))
@@ -121,6 +117,12 @@ class StemClient(
             val result = accept("pair", answer, unauthorizedIsRefusal = true)
             val paired = decode("pair", result, PairResult.serializer())
             return Credentials(serverUrl, paired.deviceId, paired.token)
+        }
+
+        /** What `/rpc` is sent for a call. */
+        internal fun rpcBody(channel: String, args: List<JsonElement>): JsonObject = buildJsonObject {
+            put("channel", channel)
+            put("args", JsonArray(args))
         }
 
         internal fun endpoint(serverUrl: String, path: String): HttpUrl =

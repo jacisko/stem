@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -39,6 +40,7 @@ import sk.awantech.stem.core.fake.MemoryEventLog
 import sk.awantech.stem.core.fake.MemorySendRecordStore
 import sk.awantech.stem.core.fake.StartMode
 import sk.awantech.stem.core.net.ConnectionStatus
+import sk.awantech.stem.core.net.Problem
 import sk.awantech.stem.core.send.FileUploader
 import sk.awantech.stem.core.send.SendManager
 import sk.awantech.stem.core.send.SendRecord
@@ -46,6 +48,7 @@ import sk.awantech.stem.core.send.SendStatus
 import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.ChatHistory
 import sk.awantech.stem.core.wire.ChatMessage
+import sk.awantech.stem.core.wire.QueueTaken
 import sk.awantech.stem.core.wire.StartTurnInput
 import sk.awantech.stem.core.wire.StartTurnResult
 import sk.awantech.stem.core.wire.StemJson
@@ -76,6 +79,7 @@ class ChatControllerTest {
     }
     private val records = FlakyRecords()
     private val drafts = MemoryDraftStore()
+    private val log = MemoryEventLog()
     private lateinit var session: Session
     private lateinit var scope: CoroutineScope
 
@@ -89,7 +93,7 @@ class ChatControllerTest {
             records,
             MemoryChatListCache(),
             FakeClock(1_000_000),
-            MemoryEventLog(),
+            log,
             scope,
         )
         try {
@@ -215,6 +219,35 @@ class ChatControllerTest {
         val state = chat.state.first { it.threadId != null && it.pendingTurnId == null }
         assertEquals("md", state.format)
         assertEquals("md", startTurns().single().format)
+    }
+
+    @Test fun privateFirstSendMakesPrivateChat() = test {
+        val chat = session.chat(null, null)
+        chat.open()
+        chat.send(NEW, Draft("d1", "hello", isPrivate = true))
+        val state = chat.state.first { it.threadId != null && it.pendingTurnId == null }
+        assertTrue(state.isPrivate)
+    }
+
+    @Test fun olderSendResentAfterNewerKeepsItsPrivacy() = test {
+        // Neither send reaches a server, and each is stopped: both wait for the user.
+        server.startMode = StartMode.Status(502, "Bad gateway")
+        val chat = session.chat(null, null)
+        chat.open()
+        suspend fun unsent(draft: Draft, count: Int): String {
+            val turn = chat.send(NEW, draft)!!
+            awaitRpc(Channels.BACKEND_START_TURN, count)
+            chat.stop()
+            session.sends.sends.map { l -> l.firstOrNull { it.turnId == turn } }.filterIsInstance<SendStatus.AskUser>().first()
+            chat.busy.first { !it }
+            return turn
+        }
+        val older = unsent(Draft("d1", "secret", isPrivate = true), 1)
+        unsent(Draft("d2", "plain"), 2)
+        server.startMode = StartMode.Normal
+        session.sends.sendAgain(older)
+        val state = chat.state.first { it.threadId != null && it.pendingTurnId == null }
+        assertTrue(state.isPrivate)
     }
 
     @Test fun setFormatShownThenRolledBackOnFailure() = test {
@@ -599,20 +632,148 @@ class ChatControllerTest {
         assertTrue(session.connection.snapshots.value >= 2)
     }
 
+    private fun answerLearn(answer: String) =
+        server.handle(Channels.SKILLS_LEARN) { StemJson.json.parseToJsonElement(answer) }
+
+    private fun learnArgs() = server.rpcs.single { it.channel == Channels.SKILLS_LEARN }.args
+
+    @Test fun learnPassesThreadAndFocus() = test {
+        answerLearn("""{"ok":true,"slug":"deploys","saved":true,"message":"Saved"}""")
+        opened().learn("deploys")
+        assertEquals(JsonArray(listOf(JsonPrimitive(THREAD), JsonPrimitive("deploys"))), learnArgs())
+        val entry = log.entries.single { it.event == "learn" }
+        assertEquals(mapOf("threadId" to THREAD), entry.ids)
+        assertTrue(entry.numbers.isEmpty())
+    }
+
+    @Test fun learnBlankFocusSendsNull() = test {
+        answerLearn("""{"ok":true,"slug":"s","saved":true,"message":"Saved"}""")
+        opened().learn("  ")
+        assertEquals(JsonArray(listOf(JsonPrimitive(THREAD), JsonNull)), learnArgs())
+    }
+
+    @Test fun learnReturnsServerMessage() = test {
+        answerLearn("""{"ok":false,"message":"Nothing worth saving"}""")
+        assertEquals(LearnResult.Message("Nothing worth saving"), opened().learn(null))
+    }
+
+    // With no handler for the channel the fake server refuses the call.
+    @Test fun learnErrorGivesFailed() = test {
+        assertEquals(
+            LearnResult.Failed(Problem.Server("Rejected local call: skills:learn")),
+            opened().learn(null),
+        )
+        assertEquals(1, rpcs(Channels.SKILLS_LEARN))
+    }
+
     @Test fun sessionLoadsChannelsOnSnapshot() = test {
         session.settings.first { it != null }
         assertTrue(session.settings.value!!.webSearch.main)
-        assertFalse(session.chatQueue)
+        assertFalse(Channels.CHATS_ENQUEUE in session.channels.value)
 
         server.channels = listOf(Channels.CHATS_ENQUEUE)
         server.closeStreams()
         session.channels.first { Channels.CHATS_ENQUEUE in it }
-        assertTrue(session.chatQueue)
+        assertTrue(Channels.CHATS_ENQUEUE in session.channels.value)
 
         server.channels = listOf(Channels.CHATS_LIST)
         server.emitResync()
         session.channels.first { it == setOf(Channels.CHATS_LIST) }
-        assertFalse(session.chatQueue)
+        assertFalse(Channels.CHATS_ENQUEUE in session.channels.value)
+    }
+
+    /** The server lists the queue's channels and the session has read them. */
+    private suspend fun queueing() {
+        server.channels = listOf(Channels.CHATS_ENQUEUE)
+        session.connection.foreground()
+        session.channels.first { Channels.CHATS_ENQUEUE in it }
+    }
+
+    private fun taken(vararg texts: String): JsonElement = StemJson.json.encodeToJsonElement(
+        ListSerializer(QueueTaken.serializer()),
+        texts.map { QueueTaken(it) },
+    )
+
+    private fun order(vararg channels: String): List<String> =
+        server.rpcs.map { it.channel }.filter { it in channels }
+
+    @Test fun canQueueFalseWhileChannelsUnknown() = test {
+        val chat = opened()
+        assertTrue(session.channels.value.isEmpty())
+        assertFalse(chat.canQueue.first())
+    }
+
+    @Test fun canQueueNeedsThreadAndChannel() = test {
+        assertFalse(session.chat(THREAD, null).canQueue.first())
+        queueing()
+        assertFalse(session.chat(null, null).canQueue.first())
+        assertTrue(session.chat(THREAD, null).canQueue.first())
+    }
+
+    @Test fun queueLoadedWhileChannelsUnknown() = test {
+        opened()
+        assertTrue(session.channels.value.isEmpty())
+        // The connection's snapshot may load it a second time.
+        assertTrue(rpcs(Channels.CHATS_QUEUE_LIST) >= 1)
+    }
+
+    @Test fun stopTakesBeforeInterrupt() = test {
+        server.handle(Channels.CHATS_QUEUE_TAKE) { taken() }
+        queueing()
+        val chat = opened()
+        delta("turn-9", "Working", 0)
+        chat.state.first { it.activeTurnId == "turn-9" }
+        assertNull(chat.stop())
+        assertEquals(
+            listOf(Channels.CHATS_QUEUE_TAKE, Channels.BACKEND_INTERRUPT_TURN),
+            order(Channels.CHATS_QUEUE_TAKE, Channels.BACKEND_INTERRUPT_TURN),
+        )
+        assertEquals(JsonArray(listOf(JsonPrimitive(THREAD))), server.rpcs.single { it.channel == Channels.CHATS_QUEUE_TAKE }.args)
+    }
+
+    @Test fun stopDuringUnconfirmedSendTakesFirst() = test {
+        server.handle(Channels.CHATS_QUEUE_TAKE) { taken() }
+        server.startMode = StartMode.Hang
+        queueing()
+        val chat = opened()
+        val turn = chat.send("chat:$THREAD", Draft("d1", "hello"))!!
+        awaitRpc(Channels.BACKEND_START_TURN)
+        chat.stop()
+        awaitRpc(Channels.BACKEND_INTERRUPT_TURN)
+        assertEquals(
+            listOf(Channels.CHATS_QUEUE_TAKE, Channels.BACKEND_INTERRUPT_TURN),
+            order(Channels.CHATS_QUEUE_TAKE, Channels.BACKEND_INTERRUPT_TURN),
+        )
+        assertEquals(JsonPrimitive(turn), server.rpcs.single { it.channel == Channels.BACKEND_INTERRUPT_TURN }.args[0])
+    }
+
+    @Test fun stopReturnsTakenText() = test {
+        server.handle(Channels.CHATS_QUEUE_TAKE) { taken("first", "second") }
+        queueing()
+        val chat = opened()
+        delta("turn-9", "Working", 0)
+        chat.state.first { it.activeTurnId == "turn-9" }
+        assertEquals("first\n\nsecond", chat.stop())
+    }
+
+    @Test fun stopWithoutCanQueueMakesNoTake() = test {
+        server.handle(Channels.CHATS_QUEUE_TAKE) { taken("first") }
+        val chat = opened()
+        delta("turn-9", "Working", 0)
+        chat.state.first { it.activeTurnId == "turn-9" }
+        assertNull(chat.stop())
+        awaitRpc(Channels.BACKEND_INTERRUPT_TURN)
+        assertEquals(0, rpcs(Channels.CHATS_QUEUE_TAKE))
+    }
+
+    @Test fun stopRecordWriteFailureSetsError() = test {
+        server.startMode = StartMode.Hang
+        val chat = opened()
+        chat.send("chat:$THREAD", Draft("d1", "hello"))!!
+        awaitRpc(Channels.BACKEND_START_TURN)
+        records.failSaves = true
+        chat.stop()
+        assertEquals(Problem.NotSavedOnPhone, chat.state.value.error)
     }
 
     @Test fun sessionCloseStopsEverything() = test {

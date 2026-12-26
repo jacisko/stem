@@ -98,3 +98,7 @@ interface Clock {
 interface EventLog {
     fun log(event: String, ids: Map<String, String> = emptyMap(), numbers: Map<String, Long> = emptyMap())
 }
+
+internal object NoEventLog : EventLog {
+    override fun log(event: String, ids: Map<String, String>, numbers: Map<String, Long>) = Unit
+}

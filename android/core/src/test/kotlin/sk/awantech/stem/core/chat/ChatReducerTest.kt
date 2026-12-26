@@ -7,11 +7,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import sk.awantech.stem.core.wire.TurnNotice
+import sk.awantech.stem.core.net.Problem
 import sk.awantech.stem.core.net.StreamEvent
 import sk.awantech.stem.core.wire.ActivityItem
 import sk.awantech.stem.core.wire.ChatMessage
 import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.LiveTurnInfo
+import sk.awantech.stem.core.wire.QueuedChatMessage
 import sk.awantech.stem.core.wire.SourceRef
 import sk.awantech.stem.core.wire.StartTurnResult
 import sk.awantech.stem.core.wire.StemJson
@@ -40,6 +42,46 @@ class ChatReducerTest {
         )
 
     private val open = ChatState(threadId = "t1")
+
+    private fun row(id: String, state: String = "queued") =
+        QueuedChatMessage(id = id, threadId = "t1", text = "text $id", createdAt = 0.0, state = state, canSteer = true)
+
+    private val queued = open.copy(queue = listOf(row("q1"), row("q2")))
+
+    @Test
+    fun queueRowSteeringMarksRow() {
+        val s = queued.after(ChatInput.QueueRowSteering("q2"))
+        assertEquals(listOf("queued", "steering"), s.queue.map { it.state })
+        assertEquals(queued.queue, queued.after(ChatInput.QueueRowSteering("gone")).queue)
+    }
+
+    @Test
+    fun queueRowEditedReplacesText() {
+        val s = queued.after(ChatInput.QueueRowEdited("q1", "new words"))
+        assertEquals(listOf("new words", "text q2"), s.queue.map { it.text })
+        assertEquals(queued.queue, queued.after(ChatInput.QueueRowEdited("gone", "new words")).queue)
+    }
+
+    @Test
+    fun queueRowRemovedDropsRow() {
+        val s = queued.after(ChatInput.QueueRowRemoved("q1"))
+        assertEquals(listOf("q2"), s.queue.map { it.id })
+        assertEquals(queued.queue, queued.after(ChatInput.QueueRowRemoved("gone")).queue)
+    }
+
+    @Test
+    fun queueRowsTakenKeepsSteeringRows() {
+        val s = open.copy(queue = listOf(row("q1"), row("q2", "steering"), row("q3")))
+            .after(ChatInput.QueueRowsTaken)
+        assertEquals(listOf("q2"), s.queue.map { it.id })
+    }
+
+    @Test
+    fun failedSetsError() {
+        val s = queued.after(ChatInput.Failed(Problem.SteerRefused))
+        assertEquals(Problem.SteerRefused, s.error)
+        assertEquals(queued.queue, s.queue)
+    }
 
     @Test
     fun localSendWithFilesSetsAttachments() {
