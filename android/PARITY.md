@@ -40,7 +40,7 @@ From milestone 3, attachments and the composer's model, effort, Fast and Web con
 | `Models/Inbox.swift` | 1 |
 | `Models/Share.swift` | 6 |
 | `Models/Types.swift` | 1; model types done in 3; mail and sharing types in 5 and 6 |
-| `Stores/AppModel.swift` | 1; composer controls done in 3 |
+| `Stores/AppModel.swift` | 1; composer controls, personas and private chats done in 3 |
 | `Stores/ApprovalStore.swift` | 1; other kinds in 3 |
 | `Stores/ChatListStore.swift` | 1 |
 | `Stores/DraftStore.swift` | 1; attachments done in 3; note pictures done in 3 |
@@ -65,7 +65,7 @@ From milestone 3, attachments and the composer's model, effort, Fast and Web con
 | `Views/QueuedMessages.swift` | 1 (read-only rows); 3, done |
 | `Views/ShareSheet.swift` | 6 |
 | `Views/SplitLayout.swift` | not ported (split layout) |
-| `Views/ThreadView.swift` | 1 |
+| `Views/ThreadView.swift` | 1; persona chips and private chats done in 3 |
 
 ## Differences from iOS
 
@@ -84,3 +84,4 @@ Smaller differences in behaviour. The main list is in [README.md](README.md#diff
 | A message being queued is lost if Android kills the app before the server answers | Kept in memory only, as on iOS |
 | A steering row in the queue has no dashed accent border and its icon does not pulse (iOS `QueuedMessages.swift:46`, `70-72`) | The accent icon and the caption already set the row apart |
 | PNG and GIF note pictures over 1.5 MB are sent as they are, not turned into JPEG (iOS `DraftStore.swift:119-123`) | Attach-time shrinking covers photos; a picture over the server's 10 MB limit shows "Couldn't save that picture" |
+| A new chat has no "In <folder>" line above the persona chips | Android has no folder line in the chat header yet |

@@ -28,11 +28,13 @@ object Channels {
     const val DEVICES_REVOKE = "devices:revoke"
     const val MEMORY_ADD_NOTE = "memory:addNote"
     const val SKILLS_LEARN = "skills:learn"
+    const val PERSONAS_LIST = "personas:list"
 
     // Pushes
     const val BACKEND_EVENT = "backend:event"
     const val CHATS_CHANGED = "chats:changed"
     const val CHATS_QUEUE_CHANGED = "chats:queueChanged"
+    const val PERSONAS_CHANGED = "personas:changed"
     const val EXEC_APPROVAL_REQUEST = "exec:approvalRequest"
     const val EXEC_APPROVAL_RESOLVED = "exec:approvalResolved"
     const val MCP_ADMIN_APPROVAL = "mcp:adminApproval"

@@ -98,7 +98,6 @@ import sk.awantech.stem.core.send.SendStatus
 import sk.awantech.stem.core.wire.ChatMessage
 import sk.awantech.stem.core.wire.QueuedChatMessage
 import sk.awantech.stem.ui.Route
-import sk.awantech.stem.ui.components.EmptyState
 import sk.awantech.stem.ui.components.FloatingBar
 import sk.awantech.stem.ui.components.RoundIconButton
 import sk.awantech.stem.ui.components.StemMark
@@ -181,6 +180,7 @@ private fun ChatContent(
     val approvals by session.approvals.queue.collectAsStateWithLifecycle()
     val status by session.connection.status.collectAsStateWithLifecycle()
     val chats by session.chats.chats.collectAsStateWithLifecycle()
+    val chatPersonas by session.chatPersonas.collectAsStateWithLifecycle()
 
     val threadId = state.threadId
     val notices = noticesFor(sends, threadId, started)
@@ -319,7 +319,9 @@ private fun ChatContent(
         flashed = null
     }
     var parsedReplies by remember { mutableIntStateOf(0) }
-    val endIndex = state.messages.size + (if (state.loading) 1 else 0) + (if (activity) 1 else 0)
+    val newChatRow = threadId == null && state.messages.isEmpty()
+    val endIndex = state.messages.size +
+        (if (newChatRow) 1 else 0) + (if (state.loading) 1 else 0) + (if (activity) 1 else 0)
     FollowEnd(
         listState,
         endIndex,
@@ -337,21 +339,8 @@ private fun ChatContent(
             FloatingBar {
                 RoundIconButton(R.drawable.ic_chevron_left, stringResource(R.string.back), onBack)
             }
-            Column(Modifier.weight(1f)) {
-                val row = chats.find { it.threadId == threadId }
-                Text(
-                    // A listed chat without a title is a new one.
-                    row?.displayTitle ?: stringResource(
-                        if (row != null || threadId == null) R.string.new_chat_title else R.string.chat_title,
-                    ),
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (state.isPrivate) {
-                    Text(stringResource(R.string.private_chat), style = MaterialTheme.typography.labelMedium)
-                }
-            }
+            val (words, listed) = chatTitle(chats.find { it.threadId == threadId }, threadId, field.draft.isPrivate)
+            ChatHeaderTitle(listed ?: stringResource(words), state.isPrivate, Modifier.weight(1f))
         }
         val uriHandler = rememberReplyUriHandler(open)
         val latest = latestReplyId(state.messages, busy)
@@ -363,6 +352,20 @@ private fun ChatContent(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
+                    if (newChatRow) {
+                        item(key = NEW_CHAT_ROW_KEY) {
+                            fun noteSaved(saved: Boolean) {
+                                field.note = if (saved) null else resources.getString(R.string.draft_not_saved)
+                            }
+                            NewChatRow(
+                                chatPersonas,
+                                field.draft.personaId,
+                                onPersona = { noteSaved(field.setPersona(it)) },
+                                isPrivate = field.draft.isPrivate,
+                                onPrivate = { noteSaved(field.setPrivate(it)) },
+                            )
+                        }
+                    }
                     if (state.loading) {
                         item(key = "loading") {
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -393,7 +396,7 @@ private fun ChatContent(
                     item(key = "end") { Spacer(Modifier.height(1.dp)) }
                 }
                 if (showNewChatEmpty(route is Route.NewChat, knownThread != null, state.messages.size, state.loading, working = activity)) {
-                    EmptyState(null, Modifier.align(Alignment.Center))
+                    NewChatEmpty(listState, Modifier.fillMaxSize())
                 }
             }
         }
@@ -491,6 +494,32 @@ private fun ChatContent(
                 TextButton(onClick = { meteredAsk = null }) { Text(stringResource(R.string.cancel)) }
             },
         )
+    }
+}
+
+/** A chat's title, with the crossed-out eye after it for a private chat. */
+@Composable
+internal fun ChatHeaderTitle(title: String, isPrivate: Boolean, modifier: Modifier = Modifier) {
+    Row(
+        modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (isPrivate) {
+            Icon(
+                painterResource(R.drawable.ic_eye_off),
+                contentDescription = stringResource(R.string.private_chat_switch),
+                Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

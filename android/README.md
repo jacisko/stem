@@ -2,7 +2,7 @@
 
 A native Android port of the iPhone app in `ios/`. Ported from Stem 0.8.1 (`v0.8.1`).
 
-Milestone 1 is built: pairing, the chat list with folders, settings and unpairing, the chat screen with streaming, Send and Stop, safe sending, readable replies and command approvals. From milestone 3, attachments (photos, camera shots and PDFs, added with the "+" button or through Android's Share menu), the composer's model, effort, Fast, Web and MDX controls, the chat queue with steering, and the `/note` and `/learn` commands are built. Milestone 4 is built: replies draw their components (callouts, steps, tabs, tables, stats, comparisons, charts, quizzes, forms, reply buttons and diagrams). [PARITY.md](PARITY.md) lists what is planned for each iOS file.
+Milestone 1 is built: pairing, the chat list with folders, settings and unpairing, the chat screen with streaming, Send and Stop, safe sending, readable replies and command approvals. From milestone 3, attachments (photos, camera shots and PDFs, added with the "+" button or through Android's Share menu), the composer's model, effort, Fast, Web and MDX controls, the chat queue with steering, the `/note` and `/learn` commands, and a new chat's persona chips and private switch are built. Milestone 4 is built: replies draw their components (callouts, steps, tabs, tables, stats, comparisons, charts, quizzes, forms, reply buttons and diagrams). [PARITY.md](PARITY.md) lists what is planned for each iOS file.
 
 There are two modules. `core` is plain Kotlin with no Android dependency, and `app` is the Android app. It needs Android 13 or later.
 
@@ -138,7 +138,6 @@ Windows PowerShell 5 corrupts the file on `>`, so run these in `cmd` or a POSIX 
 | While a reply streams, unfinished tags are trimmed | No half-written tags on screen |
 | Charts are drawn with Vico, not Swift Charts | Android has no built-in chart library |
 | The diagram scripts are loaded by a fixed page from the app's assets, not injected | The web view gets a real origin, so its policy and message channel can be limited to it |
-| Planned, not built yet: persona chips | Deferred to milestone 3 |
 
 [PARITY.md](PARITY.md#differences-from-ios) lists smaller differences in behaviour.
 

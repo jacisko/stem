@@ -38,6 +38,7 @@ import sk.awantech.stem.core.send.SendRecord
 import sk.awantech.stem.core.send.SendStatus
 import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.ModelSummary
+import sk.awantech.stem.core.wire.Persona
 import sk.awantech.stem.core.wire.StemJson
 import sk.awantech.stem.core.wire.StartTurnInput
 
@@ -140,6 +141,65 @@ class SessionTest {
     }
 
     private fun rpcs(channel: String) = server.rpcs.count { it.channel == channel }
+
+    private fun servePersonas(json: String) = server.handle(Channels.PERSONAS_LIST) {
+        StemJson.json.parseToJsonElement(json)
+    }
+
+    private fun emitPersonasChanged() = server.emit(Channels.PERSONAS_CHANGED, JsonPrimitive(0))
+
+    @Test fun personasLoadOnStart() {
+        servePersonas("""[{"id":"a","name":"Ada","clients":true,"prompt":"p","builtin":false}]""")
+        test { session ->
+            session.start()
+            assertEquals(listOf(Persona("a", "Ada", true)), session.personas.first { it.isNotEmpty() })
+        }
+    }
+
+    @Test fun personasLoadWhenSettingsFails() {
+        // With no handler for the settings the fake server refuses the call.
+        servePersonas("""[{"id":"a","name":"Ada"}]""")
+        test { session ->
+            session.start()
+            assertEquals(listOf(Persona("a", "Ada")), session.personas.first { it.isNotEmpty() })
+        }
+    }
+
+    @Test fun personasReloadOnPush() {
+        servePersonas("""[{"id":"a","name":"Ada"}]""")
+        test { session ->
+            session.start()
+            session.personas.first { it.isNotEmpty() }
+            servePersonas("""[{"id":"b","name":"Bo","clients":true}]""")
+            emitPersonasChanged()
+            session.personas.first { it == listOf(Persona("b", "Bo", true)) }
+            session.chatPersonas.first { it == listOf(Persona("b", "Bo", true)) }
+        }
+    }
+
+    @Test fun failedLoadKeepsLastList() {
+        servePersonas("""[{"id":"a","name":"Ada","clients":true}]""")
+        test { session ->
+            session.start()
+            session.personas.first { it.isNotEmpty() }
+            val before = rpcs(Channels.PERSONAS_LIST)
+            servePersonas(""""not a list"""")
+            emitPersonasChanged()
+            while (rpcs(Channels.PERSONAS_LIST) == before) delay(10)
+            delay(300)
+            assertEquals(listOf(Persona("a", "Ada", true)), session.personas.value)
+            assertEquals(listOf(Persona("a", "Ada", true)), session.chatPersonas.value)
+        }
+    }
+
+    @Test fun chatPersonasOnlyClients() {
+        servePersonas("""[{"id":"a","name":"Ada","clients":true},{"id":"b","name":"Bo","clients":false},{"id":"c","name":"Cy"}]""")
+        test { session ->
+            session.start()
+            assertEquals(listOf("a"), session.chatPersonas.first { it.isNotEmpty() }.map { it.id })
+            assertEquals(listOf("a", "b", "c"), session.personas.value.map { it.id })
+        }
+    }
 
     @Test fun modelsRefreshedOnSnapshot() {
         serveModels()

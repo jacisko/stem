@@ -65,6 +65,9 @@
     <string name="delete_chat_title">Delete “%1$s”?</string>
     <string name="delete_chat_message">The chat is removed from your Stem.</string>
     <string name="private_chat">Private</string>
+    <string name="private_chat_switch">Private chat</string>
+    <string name="private_chat_subtitle">Nothing from it goes into memory, and memory isn\'t used.</string>
+    <string name="new_private_chat_title">New private chat</string>
     <string name="yesterday">Yesterday</string>
     <string name="folder_deleted">Folder deleted</string>
     <string name="no_chats">No chats</string>
@@ -120,6 +123,8 @@
     <string name="verbatim" translatable="false">%1$s</string>
     <string name="message_placeholder">Message</string>
     <string name="new_chat_placeholder">Ask anything</string>
+    <string name="talk_to">Talk to</string>
+    <string name="persona_stem">Stem</string>
     <string name="send">Send</string>
     <string name="stop">Stop</string>
     <string name="slash_note_hint">Save a note to memory</string>
