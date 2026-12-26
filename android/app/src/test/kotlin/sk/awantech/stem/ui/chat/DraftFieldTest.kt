@@ -405,6 +405,20 @@ class DraftFieldTest {
         assertEquals("b\n\nqc", store.load("chat:t1")?.text)
     }
 
+    @Test fun stoppedTextThatCannotBeSavedIsNoted() {
+        val field = field(drafts = failingSaves())
+        field.appendStopped("q", "not saved")
+        assertEquals("q", field.draft.text)
+        assertEquals("not saved", field.note)
+    }
+
+    @Test fun stoppedTextThatIsSavedHasNoNote() {
+        val field = field()
+        field.appendStopped("q", "not saved")
+        assertEquals("q", store.load("chat:t1")?.text)
+        assertNull(field.note)
+    }
+
     @Test fun appendAfterAddsBlankLine() {
         val field = field()
         field.edit("d\n")

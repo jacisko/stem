@@ -82,3 +82,5 @@ Smaller differences in behaviour. The main list is in [README.md](README.md#diff
 | Queue row buttons are 48 dp touch targets | Android's minimum; iOS uses 30 pt |
 | The queue Send button has a TalkBack "Steer now" action | Android has no hidden hint that a hold opens a menu |
 | A message being queued is lost if Android kills the app before the server answers | Kept in memory only, as on iOS |
+| A steering row in the queue has no dashed accent border and its icon does not pulse (iOS `QueuedMessages.swift:46`, `70-72`) | The accent icon and the caption already set the row apart |
+| The queue Send button shows no progress indicator while a message is being queued (iOS `Composer.swift:485-487`) | The button is disabled until the call ends |

@@ -207,15 +207,15 @@ private fun ChatContent(
     // One field for the screen, so that the pickers and the composer change the same draft.
     val field = remember(drafts) { DraftField(draftKey, drafts) }
     LaunchedEffect(field, draftKey) { field.moveTo(draftKey) }
+    val resources = LocalResources.current
     val stopper = remember(controller, field) {
         StopOnce(session::launch, controller::stop) {
-            field.appendAfter(it)
+            field.appendStopped(it, resources.getString(R.string.draft_not_saved))
             session.draftReturned()
         }
     }
     val reloadOn = remember(session) { merge(session.sends.sends, session.draftReturns) }
     val scope = rememberCoroutineScope()
-    val resources = LocalResources.current
     val liveDrafts = remember(formDrafts) { LiveFormDrafts(formDrafts, scope) }
     // Typed answers still held are written before the app may be ended, and as the chat closes.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { liveDrafts.flush() }
@@ -496,6 +496,11 @@ private const val FLASH_MS = 1200L
 
 /** A send waiting for the user to agree to upload [bytes] on a metered network. */
 private class MeteredAsk(val bytes: Long, val proceed: () -> Unit)
+
+/** Puts the queued text Stop took back after the draft, and notes [notSaved] if that could not be saved. */
+internal fun DraftField.appendStopped(text: String, notSaved: String) {
+    if (!appendAfter(text)) note = notSaved
+}
 
 /**
  * Adds what [imports] copy to [field]'s draft while there is room, and notes what was refused or left out.
