@@ -18,12 +18,19 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import sk.awantech.stem.core.image.ImageLoader
+import sk.awantech.stem.core.markdown.MdBlock
 import sk.awantech.stem.core.mdx.ComponentSpec
 import sk.awantech.stem.core.mdx.FormInMessage
 import sk.awantech.stem.core.mdx.ReplyNode
+import sk.awantech.stem.ui.chat.ImageSource
+import sk.awantech.stem.ui.chat.ReplyImage
 import sk.awantech.stem.ui.markdown.MarkdownView
+
+private val MaxRemoteHeight = 480.dp
 
 /** What a reply's components need of the chat around them. */
 data class ReplyContext(
@@ -45,6 +52,12 @@ data class ReplyContext(
     val onFormShown: (String) -> Unit = {},
     /** False where nothing may be sent, as in an approval card: a quiz shows no Send button. */
     val canSend: Boolean = true,
+    /** Fetches the reply's pictures; without it they show as text or links. */
+    val images: ImageLoader? = null,
+    /** The server makes pictures that can be fetched. */
+    val canShowGenerated: Boolean = false,
+    /** The server fetches web pictures for the phone. */
+    val canShowRemote: Boolean = false,
 ) {
     fun form(spec: ComponentSpec.Form): FormInMessage? =
         if (threadId != null && messageKey != null) FormInMessage(threadId, messageKey, spec) else null
@@ -56,7 +69,7 @@ fun ReplyView(nodes: List<ReplyNode>, context: ReplyContext, spacing: Dp = 10.dp
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(spacing)) {
         nodes.forEach {
             when (it) {
-                is ReplyNode.Markdown -> MarkdownView(it.blocks)
+                is ReplyNode.Markdown -> ReplyMarkdown(it.blocks, context)
                 // Keyed by place, so a component keeps its saved state when one before it appears.
                 is ReplyNode.Component -> key(it.spec.path) { Component(it, context) }
             }
@@ -76,23 +89,39 @@ private fun Component(node: ReplyNode.Component, context: ReplyContext) {
         is ComponentSpec.DataTable -> MdxDataTable(spec)
         is ComponentSpec.Stats -> MdxStats(spec)
         is ComponentSpec.Compare -> MdxCompare(spec)
-        is ComponentSpec.FactChange -> Readable(node)
+        is ComponentSpec.FactChange -> Readable(node, context)
         // What is tapped or dragged is no part of a selection of the reply's text.
         is ComponentSpec.Diagram -> DisableSelection { MdxDiagram(spec, isSystemInDarkTheme()) }
         is ComponentSpec.Quiz -> DisableSelection { MdxQuiz(spec, context) }
         is ComponentSpec.Form -> DisableSelection {
             val form = context.form(spec)
             val drafts = context.formDrafts
-            if (form != null && drafts != null) MdxForm(form, drafts, context) else Readable(node)
+            if (form != null && drafts != null) MdxForm(form, drafts, context) else Readable(node, context)
         }
         is ComponentSpec.Replies -> DisableSelection { MdxReplies(spec, context) }
     }
 }
 
 @Composable
-private fun Readable(node: ReplyNode.Component) {
+private fun Readable(node: ReplyNode.Component, context: ReplyContext) {
     // An empty column would still take the space between two nodes.
-    if (node.readable.isNotEmpty()) MarkdownView(node.readable)
+    if (node.readable.isNotEmpty()) ReplyMarkdown(node.readable, context)
+}
+
+@Composable
+private fun ReplyMarkdown(blocks: List<MdBlock>, context: ReplyContext) {
+    val loader = context.images
+    val threadId = context.threadId
+    // A reply still being written would ask for half-typed addresses.
+    val settled = !(context.busy && context.isLatest)
+    if (loader == null || threadId == null || !context.canShowRemote || !settled) {
+        MarkdownView(blocks)
+        return
+    }
+    val uriHandler = LocalUriHandler.current
+    MarkdownView(blocks) { alt, url ->
+        ReplyImage(ImageSource.Remote(threadId, url, alt), loader, MaxRemoteHeight) { uriHandler.openUri(it) }
+    }
 }
 
 /** A component's card; [highlight] is drawn over its edge. */

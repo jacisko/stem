@@ -37,6 +37,8 @@ internal fun problemWords(problem: Problem): Words = when (problem) {
     Problem.QueuedFilesNotReturned -> Words(R.string.error_queued_files_not_returned)
     Problem.NotSavedOnPhone -> Words(R.string.action_not_saved)
     Problem.FolderNotFound -> Words(R.string.error_folder_not_found)
+    Problem.ImageTooLarge -> Words(R.string.error_image_too_large)
+    Problem.NotAnImage -> Words(R.string.error_not_an_image)
 }
 
 /** While pairing, a server that does not answer is most likely Tailscale being off. */

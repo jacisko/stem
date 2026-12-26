@@ -50,11 +50,14 @@ import java.net.URI
 
 private val TableColumn = 140.dp
 
-/** The blocks of a reply. Links go through the screen's `LocalUriHandler`. */
+/**
+ * The blocks of a reply. Links go through the screen's `LocalUriHandler`. [image] draws a
+ * picture from its description and address; without it a picture shows as a link.
+ */
 @Composable
-fun MarkdownView(blocks: List<MdBlock>) {
+fun MarkdownView(blocks: List<MdBlock>, image: (@Composable (alt: String, url: String) -> Unit)? = null) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        blocks.forEach { Block(it) }
+        blocks.forEach { Block(it, image) }
     }
 }
 
@@ -67,7 +70,7 @@ internal fun Inline(text: String, modifier: Modifier = Modifier, style: TextStyl
 }
 
 @Composable
-private fun Block(block: MdBlock) {
+private fun Block(block: MdBlock, image: (@Composable (String, String) -> Unit)?) {
     when (block) {
         is MdBlock.Heading -> Inline(
             block.text,
@@ -87,7 +90,7 @@ private fun Block(block: MdBlock) {
                     .padding(start = 13.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                block.blocks.forEach { Block(it) }
+                block.blocks.forEach { Block(it, image) }
             }
         }
         is MdBlock.ListBlock -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -97,13 +100,13 @@ private fun Block(block: MdBlock) {
                         if (block.ordered) "${block.start + i}." else "•",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    MarkdownView(item)
+                    MarkdownView(item, image)
                 }
             }
         }
         is MdBlock.Table -> Table(block)
         MdBlock.Rule -> HorizontalDivider()
-        is MdBlock.Image -> ImageLink(block.alt, block.url)
+        is MdBlock.Image -> if (image == null) ImageLink(block.alt, block.url) else image(block.alt, block.url)
     }
 }
 
@@ -188,9 +191,9 @@ private fun Table(table: MdBlock.Table) {
     }
 }
 
-/** A picture in a reply is not fetched: it shows as a link with its description. */
+/** A picture that is not drawn: a link with its description. */
 @Composable
-private fun ImageLink(alt: String, url: String) {
+internal fun ImageLink(alt: String, url: String) {
     val description = alt.ifEmpty { stringResource(R.string.image_label) }
     val web = linkTarget(url) == LinkTarget.External && url.startsWith("http", ignoreCase = true)
     if (!web) {

@@ -16,6 +16,8 @@ object Channels {
     const val CHATS_QUEUE_TAKE = "chats:queueTake"
     const val CHATS_QUEUE_SEND = "chats:queueSend"
     const val CHATS_QUEUE_STEER = "chats:queueSteer"
+    const val CHATS_IMAGE = "chats:image"
+    const val CHATS_REMOTE_IMAGE = "chats:remoteImage"
     const val FOLDERS_CREATE = "folders:create"
     const val FOLDERS_RENAME = "folders:rename"
     const val FOLDERS_DELETE = "folders:delete"

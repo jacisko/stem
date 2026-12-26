@@ -9,12 +9,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.nullable
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import sk.awantech.stem.core.attach.AttachedFile
@@ -28,6 +33,7 @@ import sk.awantech.stem.core.compose.ComposerSettings
 import sk.awantech.stem.core.compose.DraftCalls
 import sk.awantech.stem.core.compose.NoteResult
 import sk.awantech.stem.core.compose.NoteSaves
+import sk.awantech.stem.core.image.ImageLoader
 import sk.awantech.stem.core.net.Connection
 import sk.awantech.stem.core.net.StemClient
 import sk.awantech.stem.core.net.StemFailure
@@ -36,6 +42,7 @@ import sk.awantech.stem.core.send.FileUploader
 import sk.awantech.stem.core.send.SendManager
 import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.Credentials
+import sk.awantech.stem.core.wire.ImageData
 import sk.awantech.stem.core.wire.MemoryNoteResult
 import sk.awantech.stem.core.wire.Persona
 import sk.awantech.stem.core.wire.ServerSettings
@@ -93,6 +100,19 @@ class Session(
 
     /** The server's channels, for features an older server lacks. */
     val channels: StateFlow<Set<String>> = _channels.asStateFlow()
+
+    val canShowGenerated: StateFlow<Boolean> = lists(Channels.CHATS_IMAGE)
+    val canShowRemote: StateFlow<Boolean> = lists(Channels.CHATS_REMOTE_IMAGE)
+
+    val images = ImageLoader(
+        own,
+        fetchGenerated = { threadId, imageId ->
+            client.call(Channels.CHATS_IMAGE, strings(threadId, imageId), ImageData.serializer().nullable)
+        },
+        fetchRemote = { threadId, url ->
+            client.call(Channels.CHATS_REMOTE_IMAGE, strings(threadId, url), String.serializer().nullable)
+        },
+    )
 
     private val _settings = MutableStateFlow<ServerSettings?>(null)
     val settings: StateFlow<ServerSettings?> = _settings.asStateFlow()
@@ -210,6 +230,11 @@ class Session(
             }
         }
     }
+
+    private fun lists(channel: String): StateFlow<Boolean> =
+        channels.map { channel in it }.stateIn(own, SharingStarted.Eagerly, false)
+
+    private fun strings(vararg values: String): List<JsonElement> = values.map(::JsonPrimitive)
 
     private suspend fun refreshShared() {
         try {

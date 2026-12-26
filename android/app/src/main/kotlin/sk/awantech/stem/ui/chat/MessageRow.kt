@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -158,8 +159,13 @@ private fun AssistantMessage(message: ChatMessage, reply: ReplyContext, onParsed
             }
         }
         message.images.orEmpty().forEach {
-            val label = it.prompt?.let { prompt -> stringResource(R.string.generated_image, prompt) }
-            Text(label ?: stringResource(R.string.image_label), style = MaterialTheme.typography.bodySmall)
+            val loader = reply.images
+            if (loader != null && reply.canShowGenerated) {
+                key(it.id) { ReplyImage(ImageSource.Generated(it), loader, maxHeight = null, onOpen = null) }
+            } else {
+                val label = it.prompt?.let { prompt -> stringResource(R.string.generated_image, prompt) }
+                Text(label ?: stringResource(R.string.image_label), style = MaterialTheme.typography.bodySmall)
+            }
         }
         message.sources?.takeIf { it.isNotEmpty() }?.let { SourcesList(it) }
         if (message.content.isNotEmpty()) {

@@ -37,4 +37,10 @@ sealed interface Problem {
 
     /** The server's list did not hold the folder it was asked to create. */
     data object FolderNotFound : Problem
+
+    /** A picture over the size the app decodes. */
+    data object ImageTooLarge : Problem
+
+    /** What came as a picture is not one, or is broken. */
+    data object NotAnImage : Problem
 }

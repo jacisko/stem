@@ -25,6 +25,8 @@
     <string name="error_queued_already_sent">That message already went out, so it wasn\'t changed.</string>
     <string name="error_queued_files_not_returned">Queued attachments can\'t come back into the composer; attach them again.</string>
     <string name="error_folder_not_found">The new folder didn\'t show up. Try again.</string>
+    <string name="error_image_too_large">This picture is too large to show.</string>
+    <string name="error_not_an_image">This isn\'t a picture the app can show.</string>
     <string name="pair_action">Pair</string>
 
     <string name="unpaired_title">This phone was unpaired</string>
@@ -167,6 +169,13 @@
     <string name="copied">Copied</string>
     <string name="code_label">code</string>
     <string name="image_label">Image</string>
+    <string name="save_to_photos">Save to Photos</string>
+    <string name="share_picture">Share</string>
+    <string name="open_in_browser">Open in Browser</string>
+    <string name="image_not_available">Image not available</string>
+    <string name="picture_saved">Saved to Photos</string>
+    <string name="picture_not_saved">Couldn\'t save the picture</string>
+    <string name="retry">Retry</string>
     <string name="generated_image">Image: %1$s</string>
     <string name="sent_while_working">Sent while working</string>
     <string name="not_sent">Not sent</string>

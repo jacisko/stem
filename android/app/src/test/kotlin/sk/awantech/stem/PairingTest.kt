@@ -133,6 +133,7 @@ class PairingTest {
     private lateinit var cache: FileChatListCache
     private lateinit var attachments: FileAttachmentStore
     private lateinit var cameraShot: File
+    private lateinit var sharedPictures: File
     private lateinit var composerPrefs: FileComposerPrefs
     private lateinit var formDrafts: FileFormDrafts
     private var forgotten = 0
@@ -144,6 +145,7 @@ class PairingTest {
         cache = FileChatListCache(folder.newFolder("cache"))
         attachments = FileAttachmentStore(folder.newFolder("attachments"))
         cameraShot = File(folder.newFolder("camera"), "pending.jpg")
+        sharedPictures = folder.newFolder("pictures")
         composerPrefs = FileComposerPrefs(File(folder.newFolder("composer"), "composer.json"))
         formDrafts = FileFormDrafts(File(folder.newFolder("forms"), "form-drafts.json"))
     }
@@ -157,7 +159,7 @@ class PairingTest {
     }
 
     private fun pairing() = Pairing(
-        credentials, drafts, records, cache, attachments, cameraShot, composerPrefs, formDrafts, scope,
+        credentials, drafts, records, cache, attachments, cameraShot, sharedPictures, composerPrefs, formDrafts, scope,
         allowLoopbackHttp = true,
         openSession = {
             Session(it, drafts, records, cache, TestClock, NoLog, scope, composerPrefs = composerPrefs).apply { start() }
@@ -398,6 +400,18 @@ class PairingTest {
         pairing.unpair()
 
         assertTrue(!cameraShot.exists())
+    }
+
+    @Test
+    fun leaveEmptiesSharedPictures() = onThread {
+        val shared = File(sharedPictures, "Stem-20260101-000000.png")
+        shared.writeText("png")
+        val pairing = pairing()
+        pairing.connect(a.url, "good-code")
+
+        pairing.unpair()
+
+        assertTrue(!shared.exists())
     }
 
     @Test

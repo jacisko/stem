@@ -93,6 +93,10 @@ data class GeneratedImageRef(
     val prompt: String? = null,
 )
 
+/** The answer to `chats:image`. */
+@Serializable
+data class ImageData(val dataUrl: String, val mime: String)
+
 @Serializable
 data class SourceRef(
     val url: String,
