@@ -462,6 +462,9 @@ private fun ChatContent(
             launch = session::launch,
             enqueue = controller::enqueue,
             onDraftReturned = session::draftReturned,
+            notes = session.notes,
+            learns = session.learns,
+            onLearn = controller::learn,
         )
     }
     editing?.let { message ->

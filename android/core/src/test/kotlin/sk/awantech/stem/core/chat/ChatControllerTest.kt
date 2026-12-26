@@ -79,6 +79,7 @@ class ChatControllerTest {
     }
     private val records = FlakyRecords()
     private val drafts = MemoryDraftStore()
+    private val log = MemoryEventLog()
     private lateinit var session: Session
     private lateinit var scope: CoroutineScope
 
@@ -92,7 +93,7 @@ class ChatControllerTest {
             records,
             MemoryChatListCache(),
             FakeClock(1_000_000),
-            MemoryEventLog(),
+            log,
             scope,
         )
         try {
@@ -629,6 +630,40 @@ class ChatControllerTest {
             .filterIsInstance<SendStatus.Accepted>().first()
         assertEquals(1, server.turnsStarted(turn))
         assertTrue(session.connection.snapshots.value >= 2)
+    }
+
+    private fun answerLearn(answer: String) =
+        server.handle(Channels.SKILLS_LEARN) { StemJson.json.parseToJsonElement(answer) }
+
+    private fun learnArgs() = server.rpcs.single { it.channel == Channels.SKILLS_LEARN }.args
+
+    @Test fun learnPassesThreadAndFocus() = test {
+        answerLearn("""{"ok":true,"slug":"deploys","saved":true,"message":"Saved"}""")
+        opened().learn("deploys")
+        assertEquals(JsonArray(listOf(JsonPrimitive(THREAD), JsonPrimitive("deploys"))), learnArgs())
+        val entry = log.entries.single { it.event == "learn" }
+        assertEquals(mapOf("threadId" to THREAD), entry.ids)
+        assertTrue(entry.numbers.isEmpty())
+    }
+
+    @Test fun learnBlankFocusSendsNull() = test {
+        answerLearn("""{"ok":true,"slug":"s","saved":true,"message":"Saved"}""")
+        opened().learn("  ")
+        assertEquals(JsonArray(listOf(JsonPrimitive(THREAD), JsonNull)), learnArgs())
+    }
+
+    @Test fun learnReturnsServerMessage() = test {
+        answerLearn("""{"ok":false,"message":"Nothing worth saving"}""")
+        assertEquals(LearnResult.Message("Nothing worth saving"), opened().learn(null))
+    }
+
+    // With no handler for the channel the fake server refuses the call.
+    @Test fun learnErrorGivesFailed() = test {
+        assertEquals(
+            LearnResult.Failed(Problem.Server("Rejected local call: skills:learn")),
+            opened().learn(null),
+        )
+        assertEquals(1, rpcs(Channels.SKILLS_LEARN))
     }
 
     @Test fun sessionLoadsChannelsOnSnapshot() = test {

@@ -111,6 +111,20 @@ class DraftFieldTest {
         assertTrue(field("chat:new").draft.isPrivate)
     }
 
+    @Test fun clearKeepMetaKeepsPersonaAndPrivate() {
+        val field = field("chat:new")
+        field.edit("buy milk")
+        field.add(listOf(file("a")))
+        field.setPersona("p1")
+        field.setPrivate(true)
+        val before = field.draft.id
+        assertTrue(field.clear(keepMeta = true))
+        assertNotEquals(before, field.draft.id)
+        assertEquals(Draft(field.draft.id, personaId = "p1", isPrivate = true), field.draft)
+        // An empty draft leaves nothing in the store.
+        assertNull(store.load("chat:new"))
+    }
+
     @Test fun takesBackTextASendReturned() {
         val field = field()
         field.edit("next")
@@ -162,6 +176,18 @@ class DraftFieldTest {
         field.adoptRestored(setOf("turn-1"))
         assertEquals("", field.draft.text)
         assertEquals("theirs", store.load("chat:new")?.text)
+    }
+
+    @Test fun queuePutBackContinuesTheDraftButARestoredSendDoesNot() {
+        store.save("chat:t1", Draft("d1", "/learn"))
+        val field = field()
+        assertTrue(field.appendAfter("queued"))
+        assertTrue(field.continues("d1"))
+        assertEquals(listOf(field.draft.id, "d1"), field.ownIds())
+        store.save("chat:t1", Draft("r1", "returned", restoredFromTurnId = "turn-9"))
+        field.adoptRestored(emptySet())
+        assertFalse(field.continues("d1"))
+        assertEquals(listOf("r1"), field.ownIds())
     }
 
     @Test fun addSavesFiles() {

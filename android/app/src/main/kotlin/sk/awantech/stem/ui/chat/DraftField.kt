@@ -15,6 +15,13 @@ import java.util.UUID
 internal const val NEW_CHAT_DRAFT = "chat:new"
 
 /**
+ * Marks a draft that text came back into without a send record: what Stop took back from the queue
+ * ([DraftField.appendAfter]), or a message that could not be queued ([DraftField.sendAsync]). The id
+ * of the draft it came from follows.
+ */
+private const val QUEUE_MARK = "queue:"
+
+/**
  * What the composer holds, and its copy in [drafts]. The store is also written
  * by sends, which take a draft when it goes out and give its text back when it
  * does not get through.
@@ -24,7 +31,9 @@ internal class DraftField(
     private val drafts: DraftStore,
     private val newId: () -> String = { UUID.randomUUID().toString() },
 ) {
-    private var key = key
+    /** Where the draft is stored: the chat it belongs to. */
+    var key = key
+        private set
 
     /** Whether this is the draft of a chat that has not started yet. */
     val isNewChat: Boolean get() = key == NEW_CHAT_DRAFT
@@ -82,8 +91,31 @@ internal class DraftField(
         draft = latest.copy(
             id = newId(),
             text = if (current.isEmpty()) text else "$current\n\n$text",
-            restoredFromTurnId = "queue:${latest.id}",
+            restoredFromTurnId = QUEUE_MARK + latest.id,
         )
+        return save()
+    }
+
+    /**
+     * Whether the draft is still the one with [id], or one that [QUEUE_MARK] names as coming from it:
+     * that draft with what Stop took back from the queue after it, or the text of an enqueue of [id]
+     * that failed. A draft that came back from a failed send is another one.
+     */
+    fun continues(id: String): Boolean = draft.id == id || draft.restoredFromTurnId == QUEUE_MARK + id
+
+    /**
+     * The ids for which [continues] holds: the draft's own, and the one [QUEUE_MARK] names, before Stop put
+     * queued text back or before an enqueue failed.
+     */
+    fun ownIds(): List<String> {
+        val before = draft.restoredFromTurnId?.takeIf { it.startsWith(QUEUE_MARK) }?.removePrefix(QUEUE_MARK)
+        return listOfNotNull(draft.id, before)
+    }
+
+    /** Empties the field; [keepMeta] leaves the persona and privacy. False when not saved, as for [edit]. */
+    fun clear(keepMeta: Boolean): Boolean {
+        val old = draft
+        draft = if (keepMeta) Draft(newId(), personaId = old.personaId, isPrivate = old.isPrivate) else Draft(newId())
         return save()
     }
 
@@ -145,7 +177,7 @@ internal class DraftField(
             id = newId(),
             text = merged.text,
             files = merged.files,
-            restoredFromTurnId = "queue:${typed.id}",
+            restoredFromTurnId = QUEUE_MARK + typed.id,
         )
         if (key == sentKey) draft = restored
         try {

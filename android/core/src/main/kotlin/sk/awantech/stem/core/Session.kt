@@ -13,11 +13,21 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import sk.awantech.stem.core.attach.AttachedFile
 import sk.awantech.stem.core.attach.sweep
+import sk.awantech.stem.core.attach.uploadFiles
 import sk.awantech.stem.core.chat.ApprovalStore
 import sk.awantech.stem.core.chat.ChatController
 import sk.awantech.stem.core.chat.ChatListStore
+import sk.awantech.stem.core.chat.LearnResult
 import sk.awantech.stem.core.compose.ComposerSettings
+import sk.awantech.stem.core.compose.DraftCalls
+import sk.awantech.stem.core.compose.NoteResult
+import sk.awantech.stem.core.compose.NoteSaves
 import sk.awantech.stem.core.net.Connection
 import sk.awantech.stem.core.net.StemClient
 import sk.awantech.stem.core.net.StemFailure
@@ -26,7 +36,16 @@ import sk.awantech.stem.core.send.FileUploader
 import sk.awantech.stem.core.send.SendManager
 import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.Credentials
+import sk.awantech.stem.core.wire.MemoryNoteResult
 import sk.awantech.stem.core.wire.ServerSettings
+import sk.awantech.stem.core.wire.StemJson
+import sk.awantech.stem.core.wire.TurnAttachment
+import java.io.File
+import java.io.IOException
+import java.util.Base64
+
+/** The largest RPC body the server reads. */
+private const val MAX_RPC_BODY_BYTES = 25L * 1024 * 1024
 
 /**
  * Everything that lives as long as one pairing: the client, the stream, the
@@ -91,6 +110,11 @@ class Session(
         _draftReturns.tryEmit(Unit)
     }
 
+    val notes = NoteSaves(own, drafts, attachments, ::addNote)
+
+    /** `/learn` calls under way. The draft is used up whatever the answer. */
+    val learns = DraftCalls<LearnResult>(own, drafts, attachments) { true }
+
     private var started = false
 
     fun start() {
@@ -125,6 +149,57 @@ class Session(
         log = log,
         turnSettings = { composer.turn(it) },
     )
+
+    /**
+     * Saves [text] to memory without a chat turn, with the pictures of [images] in the
+     * request itself. A picture whose copy cannot be read is left out.
+     */
+    suspend fun addNote(text: String, images: List<AttachedFile>): NoteResult {
+        val files = images.uploadFiles()
+        if (files.any { !it.mime.startsWith("image/") }) return NoteResult.NotPictures
+        val args = withContext(Dispatchers.IO) { noteArgs(text, files) } ?: return NoteResult.TooLarge
+        log.log("note.add", numbers = mapOf("pictures" to args.pictures.toLong()))
+        return try {
+            // The body with its pictures is turned into JSON where the call is made.
+            val answer = withContext(Dispatchers.IO) {
+                client.call(Channels.MEMORY_ADD_NOTE, args.values, MemoryNoteResult.serializer())
+            }
+            if (answer.saved) NoteResult.Saved else NoteResult.NotSaved(answer.reason)
+        } catch (e: StemFailure) {
+            NoteResult.Failed(e.problem)
+        }
+    }
+
+    private class NoteArgs(val values: List<JsonElement>, val pictures: Int)
+
+    /**
+     * What `memory:addNote` is called with, or null if the request would be over the
+     * server's limit. The size is worked out before any copy is read, so that files
+     * too large to send are never held in memory.
+     */
+    private fun noteArgs(text: String, files: List<AttachedFile>): NoteArgs? {
+        val found = files.mapNotNull { file -> attachments?.file(file.id)?.let { file to it } }
+        fun args(data: (File) -> String?): NoteArgs {
+            val inline = found.mapNotNull { (file, copy) ->
+                data(copy)?.let { TurnAttachment(file.name, dataBase64 = it, mime = file.mime) }
+            }
+            val note = JsonPrimitive(text)
+            if (files.isEmpty()) return NoteArgs(listOf(note), 0)
+            val pictures = StemJson.json.encodeToJsonElement(ListSerializer(TurnAttachment.serializer()), inline)
+            return NoteArgs(listOf(note, pictures), inline.size)
+        }
+        // Base64 needs no escaping in JSON, so its length adds to that of the body around it.
+        val around = StemClient.rpcBody(Channels.MEMORY_ADD_NOTE, args { "" }.values).toString().encodeToByteArray().size
+        val data = found.sumOf { (_, copy) -> (copy.length() + 2) / 3 * 4 }
+        if (around + data > MAX_RPC_BODY_BYTES) return null
+        return args { copy ->
+            try {
+                Base64.getEncoder().encodeToString(copy.readBytes())
+            } catch (_: IOException) {
+                null
+            }
+        }
+    }
 
     private suspend fun refreshShared() {
         try {

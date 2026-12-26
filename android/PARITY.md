@@ -43,7 +43,7 @@ From milestone 3, attachments and the composer's model, effort, Fast and Web con
 | `Stores/AppModel.swift` | 1; composer controls done in 3 |
 | `Stores/ApprovalStore.swift` | 1; other kinds in 3 |
 | `Stores/ChatListStore.swift` | 1 |
-| `Stores/DraftStore.swift` | 1; attachments done in 3 |
+| `Stores/DraftStore.swift` | 1; attachments done in 3; note pictures done in 3 |
 | `Stores/InterStemStore.swift` | 5 |
 | `Stores/MailStore.swift` | 5 |
 | `Stores/PhoneDictation.swift` | not ported: the keyboard's voice typing is used |
@@ -58,7 +58,7 @@ From milestone 3, attachments and the composer's model, effort, Fast and Web con
 | `Transport/StemClient.swift` | 1; upload done in 3 |
 | `Views/ApprovalCard.swift` | 1; other kinds in 3 |
 | `Views/ChatListView.swift` | 1; folder management in 3 |
-| `Views/Composer.swift` | 1; attachments done in 3 (pasting an image is left out); model, effort, Fast, Web and MDX controls done in 3; commands in 3 |
+| `Views/Composer.swift` | 1; attachments done in 3 (pasting an image is left out); model, effort, Fast, Web and MDX controls done in 3; commands done in 3 |
 | `Views/DictationViews.swift` | not ported: the keyboard's voice typing is used |
 | `Views/MailViews.swift` | 5 |
 | `Views/PairView.swift` | 1 |
@@ -83,4 +83,4 @@ Smaller differences in behaviour. The main list is in [README.md](README.md#diff
 | The queue Send button has a TalkBack "Steer now" action | Android has no hidden hint that a hold opens a menu |
 | A message being queued is lost if Android kills the app before the server answers | Kept in memory only, as on iOS |
 | A steering row in the queue has no dashed accent border and its icon does not pulse (iOS `QueuedMessages.swift:46`, `70-72`) | The accent icon and the caption already set the row apart |
-| The queue Send button shows no progress indicator while a message is being queued (iOS `Composer.swift:485-487`) | The button is disabled until the call ends |
+| PNG and GIF note pictures over 1.5 MB are sent as they are, not turned into JPEG (iOS `DraftStore.swift:119-123`) | Attach-time shrinking covers photos; a picture over the server's 10 MB limit shows "Couldn't save that picture" |
