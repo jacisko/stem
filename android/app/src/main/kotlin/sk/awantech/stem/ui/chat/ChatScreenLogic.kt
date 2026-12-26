@@ -156,6 +156,10 @@ internal fun approvalTitle(approval: Approval): Pair<Int, String?> = when (appro
             approval.proposal.name
 }
 
+/** Whether this device can answer the card; an MCP server edit can only be answered on another device. */
+internal fun answersHere(approval: Approval): Boolean =
+    approval !is Approval.Mcp || approval.proposal.action == "add" || approval.proposal.action == "remove"
+
 /** Whether a send of [bytes] still to upload asks first; automatic retries never ask. */
 internal fun asksMetered(bytes: Long, metered: Boolean): Boolean = metered && bytes > AttachmentLimits.METERED_ASK_BYTES
 

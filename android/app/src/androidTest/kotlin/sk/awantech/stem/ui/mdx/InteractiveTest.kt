@@ -167,6 +167,13 @@ class InteractiveTest {
         rule.onNodeWithText(string(R.string.quiz_send)).assertIsEnabled()
     }
 
+    @Test fun quizHasNoSendWhenNothingCanBeSent() {
+        rule.setContent { ReplyView(ReplyNodes.of(quiz), context().copy(canSend = false)) }
+        answerQuiz()
+        rule.onNodeWithText(string(R.string.quiz_score, 1, 2)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.quiz_send)).assertDoesNotExist()
+    }
+
     @Test fun quizNotSentTwiceAfterReload() {
         // The live turn, then the same turn as the history reload gives it.
         val live = listOf(

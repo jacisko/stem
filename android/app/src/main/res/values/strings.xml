@@ -230,6 +230,9 @@
     <string name="approval_allow_once">Allow once</string>
     <string name="approval_always_allow">Always allow</string>
     <string name="approval_deny">Deny</string>
+    <string name="approval_allow">Allow</string>
+    <string name="approval_show_skill">Show skill</string>
+    <string name="approval_hide_skill">Hide skill</string>
     <string name="approval_open">Open</string>
     <string name="model">Model</string>
     <string name="fast">Fast</string>

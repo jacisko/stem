@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -18,6 +19,9 @@ import sk.awantech.stem.core.net.Connection
 import sk.awantech.stem.core.net.StemClient
 import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.ExecApprovalRequest
+import sk.awantech.stem.core.wire.InstructionsProposal
+import sk.awantech.stem.core.wire.McpAdminProposal
+import sk.awantech.stem.core.wire.SkillProposal
 import sk.awantech.stem.core.wire.StemJson
 
 class ApprovalStoreTest {
@@ -59,6 +63,38 @@ class ApprovalStoreTest {
     private fun emitMcp(id: String, threadId: String = "a") = fake.emit(
         Channels.MCP_ADMIN_APPROVAL,
         json("""{"id":$id,"threadId":"$threadId","action":"add"}"""),
+    )
+
+    private fun mcpProposal(id: Int) = McpAdminProposal(JsonPrimitive(id), "a", "add")
+
+    private fun emitInstructions(
+        id: String,
+        action: String = "append",
+        incoming: String = "x",
+        surface: String? = null,
+    ) {
+        val suggested = surface?.let { ""","suggestedSurface":"$it"""" }.orEmpty()
+        fake.emit(
+            Channels.INSTRUCTIONS_APPROVAL_REQUEST,
+            json("""{"id":"$id","threadId":"a","action":"$action","incomingText":"$incoming"$suggested}"""),
+        )
+    }
+
+    private fun instructionsProposal(id: String, surface: String? = null) =
+        InstructionsProposal(JsonPrimitive(id), "a", "append", "x", surface)
+
+    private fun emitSkill(id: Int) = fake.emit(
+        Channels.SKILLS_APPROVAL_REQUEST,
+        json("""{"id":$id,"threadId":"a","name":"n","description":"d","body":"b","isPatch":false}"""),
+    )
+
+    private fun skillProposal(id: Int) = SkillProposal(JsonPrimitive(id), "a", "n", "d", "b", false)
+
+    private fun settings(text: String) = fake.handle(Channels.SETTINGS_GET) { json(text) }
+
+    private fun assertRpcs(vararg expected: Pair<String, String>) = assertEquals(
+        expected.map { (channel, args) -> channel to json(args) },
+        fake.rpcs.map { it.channel to it.args },
     )
 
     @Test fun snapshotReplacesOnlyExecApprovals() = test {
@@ -125,11 +161,98 @@ class ApprovalStoreTest {
         assertEquals(emptyList<Approval>(), store.queue.value)
     }
 
+    @Test fun instructionsTextFollowsAction() {
+        assertEquals("", instructionsText("clear", "old", "x"))
+        assertEquals("x", instructionsText("replace", "old", "x"))
+        assertEquals("x", instructionsText("append", "", "x"))
+        assertEquals("old\nx", instructionsText("append", "old", "x"))
+        assertEquals("old\nx", instructionsText("other", "old", "x"))
+    }
+
     @Test fun failedResolveKeepsApproval() = test {
         emitExec("a1")
         keys(listOf("exec:a1"))
         // No handler is registered, so the server refuses the call.
         assertEquals(Problem.Server("Rejected local call: exec:resolveApproval"), store.resolveExec(request("a1"), "allowOnce"))
         keys(listOf("exec:a1"))
+    }
+
+    @Test fun resolveMcpSendsIdAsItCame() = test {
+        emitMcp("7")
+        keys(listOf("mcp:7"))
+        fake.handle(Channels.MCP_ADMIN_DECISION) { JsonNull }
+        assertNull(store.resolveMcp(mcpProposal(7), false))
+        assertRpcs("mcp:adminDecision" to "[7,false]")
+        assertEquals(emptyList<Approval>(), store.queue.value)
+    }
+
+    @Test fun resolveSkillSendsSkillOnDiscard() = test {
+        emitSkill(8)
+        keys(listOf("skill:8"))
+        fake.handle(Channels.SKILLS_RESOLVE_APPROVAL) { JsonNull }
+        assertNull(store.resolveSkill(skillProposal(8), false))
+        assertRpcs("skills:resolveApproval" to """[8,false,{"name":"n","description":"d","body":"b"}]""")
+        assertEquals(emptyList<Approval>(), store.queue.value)
+    }
+
+    @Test fun allowAppendsToCurrentText() = test {
+        emitInstructions("i1")
+        keys(listOf("instructions:i1"))
+        settings("""{"webSearch":{"main":false},"customInstructions":{"main":"old","quickChat":"q"}}""")
+        fake.handle(Channels.INSTRUCTIONS_RESOLVE_APPROVAL) { JsonNull }
+        assertNull(store.resolveInstructions(instructionsProposal("i1"), true))
+        assertRpcs(
+            "settings:get" to "[]",
+            "instructions:resolveApproval" to """["i1",true,"main","old\nx"]""",
+        )
+        assertEquals(emptyList<Approval>(), store.queue.value)
+    }
+
+    @Test fun allowUsesSuggestedSurface() = test {
+        emitInstructions("i1", surface = "quickChat")
+        keys(listOf("instructions:i1"))
+        settings("""{"webSearch":{"main":false},"customInstructions":{"main":"old","quickChat":"q"}}""")
+        fake.handle(Channels.INSTRUCTIONS_RESOLVE_APPROVAL) { JsonNull }
+        assertNull(store.resolveInstructions(instructionsProposal("i1", "quickChat"), true))
+        assertEquals(json("""["i1",true,"quickChat","q\nx"]"""), fake.rpcs.last().args)
+    }
+
+    @Test fun allowWithNoInstructionsSendsIncoming() = test {
+        emitInstructions("i1")
+        keys(listOf("instructions:i1"))
+        settings("""{"webSearch":{"main":false}}""")
+        fake.handle(Channels.INSTRUCTIONS_RESOLVE_APPROVAL) { JsonNull }
+        assertNull(store.resolveInstructions(instructionsProposal("i1"), true))
+        assertEquals(json("""["i1",true,"main","x"]"""), fake.rpcs.last().args)
+    }
+
+    @Test fun denySendsEmptyTextWithoutReadingSettings() = test {
+        emitInstructions("i1")
+        keys(listOf("instructions:i1"))
+        fake.handle(Channels.INSTRUCTIONS_RESOLVE_APPROVAL) { JsonNull }
+        assertNull(store.resolveInstructions(instructionsProposal("i1"), false))
+        assertRpcs("instructions:resolveApproval" to """["i1",false,"main",""]""")
+    }
+
+    @Test fun failedSettingsReadSendsNoAnswer() = test {
+        emitInstructions("i1")
+        keys(listOf("instructions:i1"))
+        assertEquals(
+            Problem.Server("Rejected local call: settings:get"),
+            store.resolveInstructions(instructionsProposal("i1"), true),
+        )
+        assertRpcs("settings:get" to "[]")
+        keys(listOf("instructions:i1"))
+    }
+
+    @Test fun failedAnswerKeepsCard() = test {
+        emitMcp("7")
+        keys(listOf("mcp:7"))
+        // No handler is registered, so the server refuses the call.
+        assertEquals(
+            Problem.Server("Rejected local call: mcp:adminDecision"),
+            store.resolveMcp(mcpProposal(7), true),
+        )
+        keys(listOf("mcp:7"))
     }
 }

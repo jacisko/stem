@@ -43,6 +43,8 @@ data class ReplyContext(
     val flashed: String? = null,
     /** A form has been drawn, with its draft key: one in a closed section or another tab joins the answer bar then. */
     val onFormShown: (String) -> Unit = {},
+    /** False where nothing may be sent, as in an approval card: a quiz shows no Send button. */
+    val canSend: Boolean = true,
 ) {
     fun form(spec: ComponentSpec.Form): FormInMessage? =
         if (threadId != null && messageKey != null) FormInMessage(threadId, messageKey, spec) else null

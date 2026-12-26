@@ -108,8 +108,10 @@ internal fun MdxQuiz(spec: ComponentSpec.Quiz, context: ReplyContext) {
                 }
             } else {
                 Text(stringResource(R.string.quiz_score, score, questions.size), style = MaterialTheme.typography.titleSmall)
-                OutlinedButton(onClick = ::send, enabled = !context.busy && !sent) {
-                    Text(stringResource(if (sent) R.string.quiz_sent else R.string.quiz_send))
+                if (context.canSend) {
+                    OutlinedButton(onClick = ::send, enabled = !context.busy && !sent) {
+                        Text(stringResource(if (sent) R.string.quiz_sent else R.string.quiz_send))
+                    }
                 }
             }
         }

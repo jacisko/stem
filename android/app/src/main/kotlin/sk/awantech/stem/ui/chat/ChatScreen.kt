@@ -403,7 +403,7 @@ private fun ChatContent(
         // Capped, so that several cards cannot push the composer off the screen.
         Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
             approvals.filter { it.threadId == threadId }.forEach {
-                ApprovalCard(it, session.approvals, showOpen = false, open, session::launch)
+                key(it.key) { ApprovalCard(it, session.approvals, showOpen = false, open, session::launch) }
             }
             notices.forEach { SendNotice(it, session.sends, ::confirmMetered) }
             QueuedMessages(

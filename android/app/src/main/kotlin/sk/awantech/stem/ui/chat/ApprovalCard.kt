@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,14 +43,15 @@ import sk.awantech.stem.R
 import sk.awantech.stem.core.chat.Approval
 import sk.awantech.stem.core.chat.ApprovalStore
 import sk.awantech.stem.core.mdx.ReadableReply
+import sk.awantech.stem.core.net.Problem
 import sk.awantech.stem.core.wire.ExecApprovalRequest
 import sk.awantech.stem.ui.Route
 import sk.awantech.stem.ui.problemWords
 import sk.awantech.stem.ui.theme.LocalStemColors
 
 /**
- * An agent asking for permission. Only commands can be answered here. [launch]
- * must outlive the card, so that leaving the screen does not drop the answer.
+ * An agent asking for permission. An MCP server edit cannot be answered here.
+ * [launch] must outlive the card, so that leaving the screen does not drop the answer.
  */
 @Composable
 fun ApprovalCard(
@@ -91,35 +93,72 @@ fun ApprovalCard(
                     }
                 }
             }
-            when (approval) {
-                is Approval.Exec -> Command(approval.request, store, launch)
-                else -> Text(stringResource(R.string.approval_elsewhere), style = MaterialTheme.typography.bodySmall)
+            if (!answersHere(approval)) {
+                Text(stringResource(R.string.approval_elsewhere), style = MaterialTheme.typography.bodySmall)
+            } else {
+                when (approval) {
+                    is Approval.Exec -> Command(approval.request, store, launch)
+                    is Approval.Mcp ->
+                        ProposalBody(approval, { store.resolveMcp(approval.proposal, it) }, launch)
+                    is Approval.Instructions ->
+                        ProposalBody(approval, { store.resolveInstructions(approval.proposal, it) }, launch)
+                    is Approval.Skill ->
+                        ProposalBody(approval, { store.resolveSkill(approval.proposal, it) }, launch)
+                }
             }
         }
     }
 }
 
-@Composable
-private fun Command(request: ExecApprovalRequest, store: ApprovalStore, launch: (suspend () -> Unit) -> Unit) {
-    var expanded by remember(request.id) { mutableStateOf(false) }
-    var working by remember(request.id) { mutableStateOf(false) }
-    var error by remember(request.id) { mutableStateOf<String?>(null) }
-    val context = LocalContext.current.applicationContext
-    val resources = LocalResources.current
+/** Where an answer to a card stands. */
+internal class AnswerState internal constructor(
+    private val launch: (suspend () -> Unit) -> Unit,
+    private val report: (Problem) -> String,
+) {
+    var working by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
 
-    fun answer(decision: String) {
+    /** Sends an answer, unless one is already on its way. */
+    fun answer(call: suspend () -> Problem?) {
+        if (working) return
         working = true
         error = null
         launch {
-            val message = store.resolveExec(request, decision)?.let { problemWords(it).text(resources) }
+            error = call()?.let(report)
             working = false
-            error = message
-            // An expired request takes its card with it, so the reason needs another place.
-            if (message != null && store.queue.value.none { it.key == Approval.Exec(request).key }) {
-                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-            }
         }
     }
+}
+
+/** A card's answer state. A failure shows on the card and also goes to [notify], as the card may be gone. */
+@Composable
+internal fun rememberAnswer(launch: (suspend () -> Unit) -> Unit, notify: (String) -> Unit): AnswerState {
+    val resources = LocalResources.current
+    val start by rememberUpdatedState(launch)
+    val report by rememberUpdatedState<(Problem) -> String> { problemWords(it).text(resources).also(notify) }
+    return remember { AnswerState({ start(it) }, { report(it) }) }
+}
+
+/** A long toast, which stays up when the card or the screen is gone. */
+@Composable
+internal fun rememberToast(): (String) -> Unit {
+    val context = LocalContext.current.applicationContext
+    return remember(context) { { Toast.makeText(context, it, Toast.LENGTH_LONG).show() } }
+}
+
+@Composable
+internal fun ApprovalError(text: String?) {
+    text?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+}
+
+@Composable
+private fun Command(request: ExecApprovalRequest, store: ApprovalStore, launch: (suspend () -> Unit) -> Unit) {
+    var expanded by remember(request.id) { mutableStateOf(false) }
+    val state = rememberAnswer(launch, rememberToast())
+
+    fun answer(decision: String) = state.answer { store.resolveExec(request, decision) }
 
     Text(
         request.command,
@@ -162,17 +201,17 @@ private fun Command(request: ExecApprovalRequest, store: ApprovalStore, launch: 
             )
         }
     }
-    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+    ApprovalError(state.error)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { answer("allowOnce") }, enabled = !working) {
+        Button(onClick = { answer("allowOnce") }, enabled = !state.working) {
             Text(stringResource(R.string.approval_allow_once))
         }
         if (request.prefixes.isNotEmpty()) {
-            OutlinedButton(onClick = { answer("alwaysAllow") }, enabled = !working) {
+            OutlinedButton(onClick = { answer("alwaysAllow") }, enabled = !state.working) {
                 Text(stringResource(R.string.approval_always_allow))
             }
         }
-        OutlinedButton(onClick = { answer("deny") }, enabled = !working) {
+        OutlinedButton(onClick = { answer("deny") }, enabled = !state.working) {
             Text(stringResource(R.string.approval_deny), color = MaterialTheme.colorScheme.error)
         }
     }
