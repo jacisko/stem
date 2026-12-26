@@ -48,6 +48,7 @@ import sk.awantech.stem.storage.FileFormDrafts
 import sk.awantech.stem.storage.FileDraftStore
 import sk.awantech.stem.storage.FileSendRecordStore
 import sk.awantech.stem.ui.mdx.DiagramOutcome
+import sk.awantech.stem.ui.chat.shownReplies
 import sk.awantech.stem.ui.mdx.DiagramOutcomes
 import java.io.File
 import java.io.IOException
@@ -464,6 +465,20 @@ class PairingTest {
         DiagramOutcomes[key] = DiagramOutcome.Failed
         pairing.unpair()
         assertNull(DiagramOutcomes[key])
+    }
+
+    @Test
+    fun parsedRepliesClearedOnUnpairAndSwitch() = onThread {
+        val pairing = pairing()
+        pairing.connect(a.url, "good-code")
+        shownReplies["a reply"] = emptyList()
+
+        assertNull(pairing.connect(b.url, "good-code"))
+        assertNull(shownReplies["a reply"])
+
+        shownReplies["another reply"] = emptyList()
+        pairing.unpair()
+        assertNull(shownReplies["another reply"])
     }
 
     @Test

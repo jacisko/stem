@@ -310,7 +310,6 @@ private fun ChatContent(
         mutableStateOf(emptySet())
     }
     val formShown: (String) -> Unit = remember { { key -> if (key !in shownForms) shownForms = shownForms + key } }
-    // The forms in chat order, as the newest unsent one is the last of them.
     val active = activeForm(barForms(forms, shownForms).map { it.form }) { liveDrafts.load(it) }
     var flashed by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(flashed) {

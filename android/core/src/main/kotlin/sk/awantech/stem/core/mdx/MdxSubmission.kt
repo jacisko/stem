@@ -77,8 +77,9 @@ data class FormInMessage(val threadId: String, val messageKey: String, val spec:
 }
 
 /**
- * The form the answer bar is for: the last one of [messages], given in message order, that has not
- * been sent. [draftOf] takes a [FormInMessage.draftKey].
+ * The form the answer bar is for: the last one of [messages] that has not been sent. They are given
+ * in message order and, within a reply, in the order they were first shown. [draftOf] takes a
+ * [FormInMessage.draftKey].
  */
 fun activeForm(messages: List<FormInMessage>, draftOf: (String) -> FormDraft?): FormInMessage? =
     messages.lastOrNull { draftOf(it.draftKey)?.sent != true }
