@@ -21,6 +21,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import sk.awantech.stem.core.attach.AttachedFile
 import sk.awantech.stem.core.chat.Draft
+import sk.awantech.stem.core.chat.LearnResult
 import sk.awantech.stem.core.compose.NoteResult
 import sk.awantech.stem.core.fake.FakeClock
 import sk.awantech.stem.core.fake.FakeStemServer
@@ -289,6 +290,27 @@ class SessionTest {
             assertEquals(NoteResult.TooLarge, session.addNote("big", listOf(picture("f1", "big.jpg"))))
             assertEquals(0, rpcs(Channels.MEMORY_ADD_NOTE))
             assertEquals(0, log.entries.count { it.event == "note.add" })
+        }
+    }
+
+    @Test fun learnRemovesTheCopiesOfItsDraft() {
+        val files = copies().apply {
+            put("pdf", "doc".toByteArray())
+            put("p1", "one".toByteArray())
+            put("late", "dog".toByteArray())
+            put("other", "owl".toByteArray())
+        }
+        val pdf = AttachedFile("pdf", "a.pdf", "application/pdf", 3, pages = listOf(picture("p1", "a p1.jpg")))
+        val draft = Draft("d1", "/learn tests", files = listOf(pdf))
+        drafts.save("chat:t1", draft)
+        test(files) { session ->
+            val answer = CompletableDeferred<LearnResult>()
+            val call = session.learns.run(draft, { "chat:t1" }) { answer.await() }
+            drafts.save("chat:t1", draft.copy(files = draft.files + picture("late", "b.jpg")))
+            answer.complete(LearnResult.Message("Learned"))
+            call.await()
+            assertEquals(null, drafts.load("chat:t1"))
+            assertEquals(setOf("other"), files.ids().keys)
         }
     }
 

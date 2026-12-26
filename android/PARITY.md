@@ -78,3 +78,4 @@ Smaller differences in behaviour. The main list is in [README.md](README.md#diff
 | The text that a field's Ask puts in the composer is built in `core` | It sits with the other texts that components write, under unit tests |
 | Callout fills mix 9, 12, 12 and 10 % of info, warn, success and danger | The desktop's `.callout-*` backgrounds; iOS uses 10 % for all |
 | A diagram is at most 16 000 dp tall, and a taller one is clipped | Compose cannot lay out very large heights; iOS has no ceiling |
+| PNG and GIF note pictures over 1.5 MB are sent as they are, not turned into JPEG (iOS `DraftStore.swift:119-123`) | Attach-time shrinking covers photos; a picture over the server's 10 MB limit shows "Couldn't save that picture" |

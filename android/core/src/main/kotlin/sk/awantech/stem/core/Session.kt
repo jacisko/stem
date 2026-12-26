@@ -96,7 +96,7 @@ class Session(
     val notes = NoteSaves(own, drafts, attachments, ::addNote)
 
     /** `/learn` calls under way. The draft is used up whatever the answer. */
-    val learns = DraftCalls<LearnResult>(own, drafts) { true }
+    val learns = DraftCalls<LearnResult>(own, drafts, attachments) { true }
 
     /** Messages sent while a reply runs can wait on the server instead of the composer refusing them. */
     val chatQueue: Boolean get() = Channels.CHATS_ENQUEUE in channels.value
@@ -145,7 +145,10 @@ class Session(
         val args = withContext(Dispatchers.IO) { noteArgs(text, files) } ?: return NoteResult.TooLarge
         log.log("note.add", numbers = mapOf("pictures" to args.pictures.toLong()))
         return try {
-            val answer = client.call(Channels.MEMORY_ADD_NOTE, args.values, MemoryNoteResult.serializer())
+            // The body with its pictures is turned into JSON where the call is made.
+            val answer = withContext(Dispatchers.IO) {
+                client.call(Channels.MEMORY_ADD_NOTE, args.values, MemoryNoteResult.serializer())
+            }
             if (answer.saved) NoteResult.Saved else NoteResult.NotSaved(answer.reason)
         } catch (e: StemFailure) {
             NoteResult.Failed(e.problem)
