@@ -76,6 +76,8 @@ export interface TurnContext {
   buildMs?: number; // buildMessage total (recall + files + attachments)
   recall?: { facts?: number; embed?: number; rerank?: number; search?: number; total?: number };
   skillsMs?: number; // skill selection inside buildMessage
+  /** buildMessage's wall time by stage, in ms (pi/build-stages.ts). */
+  buildStages?: Record<string, number>;
   /** What this turn's requests to the local retrieval worker cost (recall/worker-timings.ts). */
   workerTimings?: WorkerTimings;
   /**
@@ -172,6 +174,12 @@ export interface TurnContext {
   /** Inter-Stem external context: only read-only tools and drafting (see EXTERNAL_TOOLS). */
   external?: boolean;
   /**
+   * A mail delivery the user's own mail started (not another persona's, not a
+   * person's from outside). The user typed the request, as in a chat, so the
+   * task tools reach tasks scheduled elsewhere.
+   */
+  mailFromUser?: boolean;
+  /**
    * The mail delivery's conversation + participant set, for the mail bridge:
    * send_mail's recipients are validated against `participants`, and the
    * conversation id comes from HERE, never from the tool payload — the same
@@ -235,9 +243,13 @@ export interface TurnContext {
   /**
    * What the safety judge reads besides the command: the user's own words and
    * the agent's commands in this chat or mail conversation. Collected at turn
-   * start, then extended live as this turn's commands run or are refused.
+   * start (or captured as an append-only byte-offset snapshot and parsed lazily
+   * on the first tool call that reads it), then extended live as this turn's
+   * commands run or are refused.
    */
   judge?: JudgeContext;
+  /** Lazy snapshot-preserving loader for `judge` (PiRuntime.resolveTurnJudge). */
+  judgeLoader?: () => Promise<JudgeContext>;
   /** Set when this unattended turn was stopped for the user's Allow/Deny (runtime parkTurn). */
   parked?: ParkRequest;
   phase: 'pending' | 'thinking' | 'tool' | 'answer';
@@ -455,7 +467,7 @@ interface ContentBlock {
   text?: string;
 }
 
-interface PiMessage {
+export interface PiMessage {
   role?: string;
   content?: ContentBlock[] | string;
   stopReason?: string;
@@ -660,7 +672,7 @@ function toolDetail(ev: PiEvent): string | undefined {
 // here (message_end), which is what recall capture, chat search, and the settled
 // bubble consume. Streaming deltas stay raw — a marker can split across delta
 // boundaries, so the renderer strips the ACCUMULATED text at render time instead.
-function textOf(content: ContentBlock[] | string | undefined): string {
+export function textOf(content: ContentBlock[] | string | undefined): string {
   if (typeof content === 'string') return stripCiteMarkers(content);
   if (!Array.isArray(content)) return '';
   return stripCiteMarkers(

@@ -3,6 +3,7 @@ import SwiftUI
 /// A chat, or a new one when `threadId` is nil (it becomes a chat on first send).
 struct ThreadView: View {
     @Environment(Session.self) private var session
+    @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var phase
     @State private var store: ThreadStore
     @State private var draft: Draft
@@ -17,6 +18,8 @@ struct ThreadView: View {
     @State private var follow = ScrollFollow()
     /// The answer whose Share sheet is open.
     @State private var sharing: ShareRequest?
+    /// The queued message whose edit sheet is open.
+    @State private var editingQueued: QueuedChatMessage?
 
     init(session: Session, threadId: String?, folderId: String? = nil) {
         _store = State(initialValue: ThreadStore(session: session, threadId: threadId, folderId: folderId))
@@ -83,32 +86,46 @@ struct ThreadView: View {
                     if session.connection.status == .offline {
                         Text("Offline — your draft is saved").font(.footnote).foregroundStyle(.secondary).padding(.bottom, 4)
                     }
+                    QueuedMessagesView(store: store) { editingQueued = $0 }
                     MdxAnswerBar(host: formHost, running: store.busy)
                     Composer(
                         kind: .chat, draftKey: draftKey, draft: $draft, busy: store.busy,
                         placeholder: store.threadId == nil ? "Ask anything" : "Message",
                         onSend: send,
-                        onStop: { await store.stop() },
+                        onStop: {
+                            if let queued = await store.stop() { restore(queued) }
+                        },
+                        onSteer: store.canQueue ? { text, files in await send(text, files, steer: true) } : nil,
                         onRetract: retract,
                         onNote: note,
                         onLearn: store.threadId == nil ? nil : { await store.learn(focus: $0) },
                         chatFormat: store.format.map { (value: $0, set: switchFormat) },
                         focusRequest: focusRequest,
-                        voice: session.voiceAllowed ? (voice, toggleVoice) : nil)
+                        voice: session.voiceAllowed ? (voice, toggleVoice) : nil,
+                        onDraftPause: prefetch)
                 }
             }
         }
         .sheet(item: $sharing) { r in ShareLinkSheet(request: r).environment(session) }
+        .sheet(item: $editingQueued) { q in
+            QueuedEditSheet(message: q) { text in
+                let store = store
+                Task { await store.updateQueued(q.id, text: text) }
+            }
+        }
         .navigationTitle(navTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // Only beside the list; full screen, the top bar is Back and this page's own.
+            if app.splitLayout { ComposeButtons() }
             if store.isPrivate {
                 ToolbarItem(placement: .topBarTrailing) {
                     Image(systemName: "eye.slash").foregroundStyle(.secondary).accessibilityLabel("Private chat")
                 }
             }
         }
-        .toolbar(.hidden, for: .tabBar)
+        // Side by side the tabs stay, so Mail is a tap away from an open chat.
+        .toolbar(app.splitLayout ? .automatic : .hidden, for: .tabBar)
         .onAppear {
             store.open()
             session.visibleThreadId = store.threadId
@@ -130,6 +147,10 @@ struct ThreadView: View {
             if old == nil, let new {
                 DraftStore.clear(draftKey, Draft())
                 draftKey = "chat:\(new)"
+                // The open New chat page is this chat now, wherever it is rebuilt.
+                if app.chatPath.contains(where: { if case .newChat = $0 { true } else { false } }) {
+                    app.newChatThread = new
+                }
             }
         }
     }
@@ -224,12 +245,34 @@ struct ThreadView: View {
         Task { _ = await send(text, []) }
     }
 
+    /// While the reply runs (and the server keeps a queue) the message waits
+    /// for it on the server, or with `steer` goes into it.
     private func send(_ text: String, _ files: [DraftAttachment]) async -> Bool {
+        await send(text, files, steer: false)
+    }
+
+    private func send(_ text: String, _ files: [DraftAttachment], steer: Bool) async -> Bool {
         let personaId = store.threadId == nil ? draft.personaId : nil
         let client = session.client
+        if store.busy && store.canQueue {
+            return await store.enqueue(text: text, upload: { try await Uploads.upload(files, client: client) },
+                                       personaId: personaId, steer: steer)
+        }
         return await store.send(text: text, previews: files.map(\.preview),
                                 upload: { try await Uploads.upload(files, client: client) },
                                 personaId: personaId, private: draft.isPrivate)
+    }
+
+    /// A typing pause: the server runs this draft's memory and skill matching
+    /// now, so Send finds it done. Same chat, persona and privacy as `send`.
+    /// Quiet: an older server has no such channel, and Send does the work anyway.
+    private func prefetch(_ text: String) {
+        let input = PrefetchTurnInput(
+            threadId: store.threadId, text: text,
+            private: store.threadId == nil && draft.isPrivate ? true : nil,
+            personaId: store.threadId == nil ? draft.personaId : nil)
+        let client = session.client
+        Task { try? await client.run("backend:prefetchTurn", [.from(input)]) }
     }
 
     private func toggleVoice() {
@@ -239,8 +282,15 @@ struct ThreadView: View {
     }
 
     private func retract() async {
-        guard let m = await store.retract() else { return }
-        draft.text = m.content
+        guard let r = await store.retract() else { return }
+        draft.text = r.message.content
+        if let queued = r.queued { restore(queued) }
+    }
+
+    /// Queued messages Stop took back, after whatever the draft holds.
+    private func restore(_ text: String) {
+        let current = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.text = current.isEmpty ? text : current + "\n\n" + text
     }
 
     private func note(_ text: String, _ files: [DraftAttachment]) async -> (saved: Bool, message: String) {
@@ -321,6 +371,10 @@ struct MessageRow: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
                             .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 16))
+                    }
+                    if message.steered == true {
+                        Label("Sent while working", systemImage: "arrow.turn.down.right")
+                            .font(.caption2).foregroundStyle(.secondary)
                     }
                     if message.sendFailed == true {
                         Label("Not sent", systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.red)

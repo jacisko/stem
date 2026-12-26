@@ -197,6 +197,12 @@ export interface ChatMessage {
    * a live turn (paths for picked files, base64 for pasted images).
    */
   turnAttachments?: TurnAttachment[];
+  /**
+   * User messages only: sent while the previous reply was still running and
+   * handed to that turn (chats:queueSteer), so the model read it mid-run. The
+   * assistant bubble after it is the rest of that same run.
+   */
+  steered?: boolean;
   /** Assistant messages only: which model/effort/speed produced the reply. */
   meta?: MessageMeta;
   /**
@@ -213,6 +219,13 @@ export interface ChatMessage {
   streamOffset?: number;
   /** A saved reply is ahead of the stream; await its authoritative completion. */
   hydratedContent?: boolean;
+  /**
+   * Live only, on the part of a running reply written before a steered message
+   * (turn/steered): where in the turn's whole text that part ends. The reply's
+   * stream carries the turn's text as one piece; the bubble after the steered
+   * message shows only what comes after this offset, as history does.
+   */
+  steerCut?: number;
   /** Assistant messages only: how long the answer took (total + thinking/tools). */
   timing?: TurnTiming;
   /** Assistant messages only: token usage (context fill + cost) for this turn. */
@@ -456,6 +469,52 @@ export interface TurnOrigin {
   deviceId?: string;
 }
 
+/**
+ * A chat message sent while the chat's reply was still running (chats:enqueue).
+ * The server holds it and starts it as the next turn when the reply ends — all
+ * queued messages of a chat together, as one turn — unless the user steers it
+ * into the running turn first (chats:queueSteer). Pushed to every client on
+ * `chats:queueChanged` as the thread's whole queue.
+ */
+export interface QueuedChatMessage {
+  id: string;
+  threadId: string;
+  text: string;
+  /** Display shape of the attachments (names/kinds), when it has any. */
+  attachments?: { kind: 'image' | 'file'; name?: string }[];
+  /** epoch ms */
+  createdAt: number;
+  /**
+   * queued: waits for the reply to end. steering: handed to the running turn,
+   * waiting for the model to read it (pi reads a steer at its next tool call;
+   * unread when the turn ends, it goes back to queued and is sent next).
+   */
+  state: 'queued' | 'steering';
+  /** False when it cannot be steered (it has attachments). */
+  canSteer: boolean;
+  /** The device that queued it. */
+  deviceId?: string;
+}
+
+/** `chats:queueChanged` payload: the thread's whole queue, oldest first. */
+export interface ChatQueueChanged {
+  threadId: string;
+  items: QueuedChatMessage[];
+  /**
+   * Set on the change that sent the queue as the chat's next turn: that turn's
+   * id and the message it sends (the queued texts joined). A turn started by
+   * the server has no client to draw its user bubble, so every client draws it
+   * from this; the reply then streams in under `turnId` as usual. If the start
+   * fails the messages come back in a later change, with these ids.
+   */
+  sent?: {
+    turnId: string;
+    text: string;
+    ids: string[];
+    attachments?: QueuedChatMessage['attachments'];
+  };
+}
+
 export interface LiveTurnInfo {
   threadId: string;
   turnId: string | null;
@@ -475,6 +534,22 @@ export interface ScheduledRunReport {
   body: string;
   /** The run's final reply, attached once it settled; absent when it had none. */
   reply?: string;
+}
+
+/**
+ * A draft the server may run a turn's retrieval for ahead of Send
+ * (PiRuntime.prefetchTurn). Only the text decides what is computed; the turn
+ * reuses the results when it is sent with the same text.
+ */
+export interface PrefetchTurnInput {
+  /** The open chat; absent for a new one. */
+  threadId?: string;
+  /** Exactly the text Send would start the turn with. */
+  text: string;
+  /** A new chat that will be private: nothing is computed. */
+  private?: boolean;
+  /** The chat's persona, if it runs as one (its recall setting applies). */
+  personaId?: string;
 }
 
 export interface StartTurnInput {
@@ -1133,7 +1208,25 @@ export interface MirrorFolderInfo {
 export interface MirrorDiffResult {
   want: string[];
   delete: string[];
+  /**
+   * The server manifest's identity. A server that sends it accepts a changes-
+   * only diff ({ since, changed, removed }) against it on the next round; an old
+   * server never sends it, and must only ever get the full file list.
+   */
+  epoch?: string;
+  /** The changes-only diff named an epoch the server no longer has: send the full list. */
+  resync?: boolean;
 }
+
+/**
+ * mirror:diff's payload. Either the whole scan (`files`), or, once a server has
+ * answered with an `epoch`, only what changed since the round that saw it:
+ * a 90k-file folder is ~12 MB of manifest, and the full list every round kept
+ * a slow uplink busy forever.
+ */
+export type MirrorDiffInput =
+  | { files: MirrorManifestEntry[] }
+  | { since: string; changed: MirrorManifestEntry[]; removed: string[] };
 
 /** One mirror:apply batch: staged handles to land, and rels to remove. */
 export interface MirrorApplyInput {
@@ -3569,6 +3662,14 @@ export interface MailItem {
    */
   stale?: boolean;
   /**
+   * Persona→user only: written after this persona's run had already been
+   * reported failed — pi woke the agent again on its own (an extension
+   * continuation) and it finished the work with no delivery waiting. The
+   * renderer badges it so it reads as the answer that came after the
+   * "run failed" notice, not a fresh turn.
+   */
+  late?: boolean;
+  /**
    * Persona↔persona only: this mail reached a persona that had already given
    * its answer for the wave (the driver had answered the user, or a lead had
    * reported back), so it was filed here instead of starting another turn.
@@ -4589,13 +4690,20 @@ export type CustomModelResult =
 /** Curated local reranker models (specs live in server/recall/rerank-catalog.ts). */
 export type LocalRerankModelId = 'bge-reranker-v2-m3' | 'qwen3-reranker-0.6b';
 
-/** Reranker-stage settings: an exclusive mode plus the local model it runs. */
+/**
+ * Reranker-stage settings: an exclusive mode plus the one model it runs. As
+ * stored, exactly one of the two model fields is set: `factModel` for Stem GTE
+ * Memory (the default), or `localModel` for a catalog or imported model.
+ */
 export interface RerankerSettings {
   mode: RerankerMode;
-  /** Stem GTE Memory for facts and skills (the default since 0.5.2); configured/absent uses the normal reranker. */
+  /**
+   * Stem GTE Memory for facts and skills (GTE_MEMORY_ID in recall-recommended.ts).
+   * 'configured' only travels in a patch, beside the `localModel` that replaces GTE.
+   */
   factModel?: 'configured' | 'gte-memory-20260905-epoch2';
-  /** Catalog id or imported {@link CustomRerankModel} id; see EmbeddingsSettings.localModel. */
-  localModel: string;
+  /** Catalog id or imported {@link CustomRerankModel} id; unset while Stem GTE Memory is selected. */
+  localModel?: string;
 }
 
 /** Live state of the local reranker model — drives the Manage-panel status line. */
@@ -5384,6 +5492,23 @@ export interface StemApi {
   /** Provider-login progress pushes (auth-url opened, device code, done, …). */
   onAuthEvent(listener: (event: AuthUiEvent) => void): () => void;
   startTurn(input: StartTurnInput): Promise<StartTurnResult>;
+  /** The composer's draft, sent while the user pauses typing (PrefetchTurnInput). */
+  prefetchTurn(input: PrefetchTurnInput): Promise<void>;
+  /**
+   * The chat queue (server/chat-queue.ts): a message sent while the chat's reply
+   * runs. Check `serverChannels()` for 'chats:enqueue' first — an older server
+   * has none of these.
+   */
+  enqueueChatMessage(input: StartTurnInput): Promise<QueuedChatMessage>;
+  listChatQueue(threadId?: string | null): Promise<QueuedChatMessage[]>;
+  updateQueuedMessage(id: string, text: string): Promise<QueuedChatMessage | null>;
+  removeQueuedMessage(id: string): Promise<boolean>;
+  steerQueuedMessage(id: string): Promise<QueuedChatMessage | null>;
+  takeChatQueue(threadId: string): Promise<{ text: string; attachments?: TurnAttachment[] }[]>;
+  sendChatQueue(threadId: string): Promise<void>;
+  onChatQueueChanged(listener: (change: ChatQueueChanged) => void): () => void;
+  /** The channels the connected server answers (listed at connect time). */
+  serverChannels(): Promise<string[]>;
   interruptTurn(turnId: string): Promise<void>;
   newConversation(): Promise<void>;
   onBackendEvent(listener: (event: BackendEventEnvelope) => void): () => void;
@@ -5582,6 +5707,15 @@ export interface StemApi {
    * an upload handle); unchanged when the server shares this disk.
    */
   stageAttachment(att: TurnAttachment): Promise<TurnAttachment>;
+  /** Forget an attachment staged by stageAttachment that never went out; a no-op for anything else. */
+  discardStagedAttachment(att: TurnAttachment): Promise<void>;
+  /**
+   * stageAttachment for Quick Chat's window picture: main also holds the handle
+   * for the calling panel and discards it if the panel closes before it is sent.
+   */
+  stageQuickChatPicture(att: TurnAttachment): Promise<TurnAttachment>;
+  /** Stop a Quick Chat send still waiting for its picture's upload; false when it is not waiting. */
+  cancelQuickChatStart(turnId: string): Promise<boolean>;
   /** Reply into a conversation (resumes the driver persona with full context). */
   replyMail(
     conversationId: string,

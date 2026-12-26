@@ -21,7 +21,7 @@ export function createLocalRerankClient(
 ): RerankClient {
   async function spec(): Promise<LocalRerankModelSpec | null> {
     const r = await getSettings();
-    // Stem GTE Memory is its own reranker (gte-fact-pilot.ts). While it is the
+    // Stem GTE Memory is its own reranker (gte-memory.ts). While it is the
     // choice, the catalog model is never loaded and never stands in for it.
     return r.reranker.mode === 'local' && !usesGteMemory(r) ? resolveRerankSpec(r) : null;
   }
@@ -49,7 +49,7 @@ export function createLocalRerankClient(
       const st = manager.rerankStatus();
       return st.model === sp.id && st.state === 'ready' ? sp.factGateScore : null;
     },
-    async rerank(query, docs, topN) {
+    async rerank(query, docs, topN, opts) {
       const sp = await spec();
       if (!sp) throw new RerankUnavailableError('local reranker not enabled');
       const st = manager.rerankStatus();
@@ -58,7 +58,7 @@ export function createLocalRerankClient(
         throw new RerankUnavailableError('local reranker model not ready');
       }
       if (docs.length === 0) return [];
-      return manager.rerank(query, docs, topN);
+      return opts ? manager.rerank(query, docs, topN, opts) : manager.rerank(query, docs, topN);
     }
   };
 }
@@ -87,10 +87,10 @@ export function createRerankRouter(deps: {
       const client = await pick();
       return (await client?.factGateScore?.()) ?? null;
     },
-    async rerank(query, docs, topN) {
+    async rerank(query, docs, topN, opts) {
       const client = await pick();
       if (!client) throw new RerankUnavailableError('reranker is off');
-      return client.rerank(query, docs, topN);
+      return opts ? client.rerank(query, docs, topN, opts) : client.rerank(query, docs, topN);
     }
   };
 }

@@ -1,3 +1,6 @@
+import { execFile } from 'node:child_process';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { app } from 'electron';
 import { host } from '../server/host';
 import { log } from '../server/log';
@@ -146,6 +149,59 @@ export function electronUpdaterInstance(mod: typeof import('electron-updater')):
   return updater;
 }
 
+/**
+ * Squirrel.Mac's job label and per-host defaults domain: the running app's
+ * bundle id plus `.ShipIt` (its prefs live in ~/Library/Preferences/ByHost).
+ */
+function shipItLabel(): string {
+  // Electron's bundle id is not exposed; the packaged one is electron-builder's `appId`.
+  const id = process.env.__CFBundleIdentifier || 'com.join3r.stem';
+  return `${id}.ShipIt`;
+}
+/** This app's own ShipIt binary, as `ps` prints it. */
+function shipItPath(): string {
+  return join(process.execPath, '..', '..', 'Frameworks/Squirrel.framework/Resources/ShipIt');
+}
+
+/** Where ShipIt records the old app it moved aside; present only mid-install or after a failed one. */
+const OWNED_BUNDLE_KEY = 'SQRLInstallerOwnedBundle';
+
+export type RunCommand = (cmd: string, args: string[]) => Promise<{ stdout: string }>;
+
+/**
+ * Drop the resume state a failed Squirrel.Mac install left behind.
+ *
+ * To swap the bundle, ShipIt first moves the old Stem.app into a temp folder
+ * under /var/folders and records it as SQRLInstallerOwnedBundle, so a crash
+ * halfway can put it back. When an install fails and the restore fails too,
+ * that record stays. macOS empties the temp folder within days, and from then
+ * on every install "resumes" the dead attempt: it never moves the current app
+ * aside, the swap fails, the restore fails ("No such file or directory"), and
+ * nothing relaunches. Clicking Restart quits Stem for good, and opening it by
+ * hand starts the old version, which downloads the update and asks again.
+ * Nothing in Squirrel clears the record except a successful install.
+ *
+ * Stem running from /Applications means no swap is half done, so the record
+ * is stale unless ShipIt itself is still working, and then it is left alone.
+ */
+export async function clearStaleShipItState(
+  run: RunCommand,
+  label = shipItLabel(),
+  shipIt = shipItPath()
+): Promise<'cleared' | 'clean' | 'busy'> {
+  const { stdout: processes } = await run('/bin/ps', ['-axo', 'command=']);
+  if (processes.split('\n').some((line) => line.includes(shipIt))) return 'busy';
+  const has = await run('/usr/bin/defaults', ['-currentHost', 'read', label, OWNED_BUNDLE_KEY]).then(
+    () => true,
+    () => false // `defaults read` exits 1 when the key does not exist
+  );
+  if (!has) return 'clean';
+  await run('/usr/bin/defaults', ['-currentHost', 'delete', label]);
+  return 'cleared';
+}
+
+const runCommand: RunCommand = (cmd, args) => promisify(execFile)(cmd, args, { encoding: 'utf8' });
+
 export function createUpdates(deps: UpdatesDeps): Updates {
   const mode = updateMode();
 
@@ -292,6 +348,13 @@ export function createUpdates(deps: UpdatesDeps): Updates {
   return {
     start() {
       if (mode === 'none') return;
+      // Before the first check, so a download it starts can install on quit.
+      if (mode === 'auto' && process.platform === 'darwin') {
+        void clearStaleShipItState(runCommand).then(
+          (result) => log('updates', 'squirrel state', { result }),
+          (e: unknown) => log('updates', 'squirrel state check failed', { error: e instanceof Error ? e.message : String(e) })
+        );
+      }
       timer = setInterval(() => void tick(), CHECK_EVERY_MS);
       setTimeout(() => void tick(), FIRST_CHECK_DELAY_MS);
     },

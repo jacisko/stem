@@ -3,6 +3,7 @@ import {
   forwardRef,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,8 +26,10 @@ import {
   ChevronRight,
   Clock,
   Lock,
-  Share2
+  Share2,
+  CornerDownRight
 } from 'lucide-react';
+import type { ComposerQueue } from './QueuedMessages';
 import type {
   ActivityItem,
   ChatMessage,
@@ -182,11 +185,15 @@ interface ChatViewProps {
    *  facts it would inject. Off by default; the normal compose path is unaffected. */
   reportDraft?: boolean;
   onDraftChange?: (text: string) => void;
+  /** Composer's onDraftPause. */
+  onDraftPause?: (text: string) => void;
   /** Called after a memory note is saved and its confirmation flash has shown
    *  (Quick Chat collapses the overlay here). */
   onNoteSaved?: () => void;
   /** Show the chat's pinboard. Main window only — Quick Chat is too narrow and too brief. */
   pinboard?: boolean;
+  /** The chat queue, passed through to the composer (see ComposerQueue). */
+  queue?: ComposerQueue;
 }
 
 // Build the inline meta label: "Claude Opus · Claude · High". Resolves the model
@@ -330,10 +337,42 @@ function MessageEditBox({
   onCancel: () => void;
 }) {
   const [text, setText] = useState(initial);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  // Grow with the text so a long message opens at its full height (up to a cap,
+  // then it scrolls) instead of in a one-line slit.
+  const fit = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const needed = el.scrollHeight + 2; // + borders (border-box)
+    const max = Math.round(window.innerHeight * 0.6);
+    el.style.height = `${Math.min(needed, max)}px`;
+    el.style.overflowY = needed > max ? 'auto' : 'hidden';
+  }, []);
+  useLayoutEffect(fit, [text, fit]);
+  // Re-fit when the width changes (pane resize, layout switch): narrower = more lines.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let lastWidth = el.offsetWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.offsetWidth === lastWidth) return;
+      lastWidth = el.offsetWidth;
+      fit();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fit]);
   return (
     <div className="message-edit">
       <textarea
+        ref={ref}
         autoFocus
+        onFocus={(e) => {
+          // Caret at the end, where an edit usually starts.
+          const n = e.currentTarget.value.length;
+          e.currentTarget.setSelectionRange(n, n);
+        }}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -438,9 +477,11 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
   onToggleWebSearch,
   reportDraft = false,
   onDraftChange,
+  onDraftPause,
   onNoteSaved,
   pinboard = false,
-  voice
+  voice,
+  queue
 }: ChatViewProps, ref) {
   const board = useChatPins(pinboard ? threadId : null);
   // Draft skills this chat's recordings became (recorder-store.ts): loaded on
@@ -580,7 +621,8 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
   const liveBubbleId = running
     ? (activeTurnId
         ? messages.find(
-            (m) => m.role === 'assistant' && (m.runtimeTurnId === activeTurnId || m.turnId === activeTurnId)
+            // Not a part that ended where a steered message came in.
+            (m) => m.role === 'assistant' && m.steerCut === undefined && (m.runtimeTurnId === activeTurnId || m.turnId === activeTurnId)
           )?.id
         : undefined) ?? streamingId
     : null;
@@ -626,8 +668,8 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
   // with the output format — the format toggle already lives in the composer.
   const emptyHint =
     format === 'md'
-      ? 'Ask anything — Stem remembers what matters across chats. Replies come as clean Markdown.'
-      : 'Ask anything — Stem remembers what matters across chats, and replies can include live charts, quizzes, and forms.';
+      ? 'Ask anything. Stem remembers what matters across chats.'
+      : 'Ask anything. Stem remembers what matters across chats, and replies can include charts, quizzes and forms.';
   const starters = format === 'md' ? STARTERS.filter((s) => !s.mdxOnly) : STARTERS;
 
   // One message bubble. Extracted so the timeline can render both standalone messages
@@ -687,6 +729,15 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
             {pinsOn && m.role !== 'system' && messagePinOf(m) && (
               <span className="message-pinned" title="Pinned to this chat" aria-label="Pinned to this chat">
                 <Pin size={11} />
+              </span>
+            )}
+            {m.role === 'user' && m.steered && (
+              <span
+                className="message-steered"
+                title="Sent while Stem was answering; it read this mid-answer"
+              >
+                <CornerDownRight size={11} aria-hidden="true" />
+                sent while working
               </span>
             )}
             {metaText && (
@@ -785,7 +836,7 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
               </ActionTip>
               {(m.role === 'assistant' || m.role === 'system') && (m.turnId || retryTarget) && (
                 <ActionTip
-                  tip={m.role === 'system' ? 'Retry — send the message again' : 'Retry — regenerate this reply'}
+                  tip={m.role === 'system' ? 'Send again' : 'Regenerate this reply'}
                 >
                   <button
                     type="button"
@@ -829,7 +880,7 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
                 );
               })()}
               {onShare && m.role === 'assistant' && m.turnId && m.content.trim() && (
-                <ActionTip tip="Share this answer as a link">
+                <ActionTip tip="Share as a link">
                   <button
                     type="button"
                     className="message-action"
@@ -842,7 +893,7 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
               )}
               {m.role !== 'system' && m.turnId && (
                 <>
-                  <ActionTip tip="Fork into a new chat from here">
+                  <ActionTip tip="Fork into a new chat">
                     <button
                       type="button"
                       className="message-action"
@@ -855,7 +906,7 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
                   <ActionTip
                     tip={
                       confirmDeleteId === m.id
-                        ? 'Click again to delete this turn and everything after it'
+                        ? 'Click again to delete this and everything after'
                         : 'Delete from here'
                     }
                   >
@@ -890,14 +941,14 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
                   tip={
                     confirmDeleteId === m.id
                       ? 'Click again to remove'
-                      : 'Remove — this message was never sent'
+                      : 'Remove unsent message'
                   }
                 >
                   <button
                     type="button"
                     className={`message-action${confirmDeleteId === m.id ? ' danger' : ''}`}
                     aria-label={
-                      confirmDeleteId === m.id ? 'Click again to remove' : 'Remove — this message was never sent'
+                      confirmDeleteId === m.id ? 'Click again to remove' : 'Remove unsent message'
                     }
                     onClick={() => {
                       if (confirmDeleteId === m.id) {
@@ -951,7 +1002,7 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
             </div>
             <EmptyTips format={format} />
             {draftFolderName && (
-              <p className="empty-folder">This chat will be saved in “{draftFolderName}”.</p>
+              <p className="empty-folder">Saved in “{draftFolderName}”.</p>
             )}
             {onToggleDraftPrivate && (
               <button
@@ -959,11 +1010,11 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
                 className={`empty-private${draftPrivate ? ' on' : ''}`}
                 aria-pressed={draftPrivate}
                 onClick={onToggleDraftPrivate}
-                title="A private chat is saved like any other, but Stem learns nothing from it: no memory is written from it, none is read into it, and the recall tools are off. It cannot be changed once the chat starts."
+                title="No memory written or recalled. Can’t change once started."
               >
                 <Lock size={12} />
                 {draftPrivate
-                  ? 'Private chat — nothing here is saved to memory or read from it'
+                  ? 'Private: not saved to memory or recalled'
                   : 'Make this chat private'}
               </button>
             )}
@@ -1048,9 +1099,11 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
         onToggleWebSearch={onToggleWebSearch}
         reportDraft={reportDraft}
         onDraftChange={onDraftChange}
+        onDraftPause={onDraftPause}
         onNoteSaved={onNoteSaved}
         onPinNote={pinsOn ? pinNote : undefined}
         voice={voice}
+        queue={queue}
       />
     </div>
     </FormHostContext.Provider>

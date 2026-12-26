@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Sparkles, SquarePen, PanelRight, Globe, NotebookPen, Check, Zap, X, Plug, PlugZap, AppWindow, Plus, Minus, ShieldAlert } from 'lucide-react';
 import type { ModelSummary, QuickChatMini, QuickChatSettings, QuickChatTabs, QuickChatWindow, TurnAttachment, WindowMcpSuggestion } from '../../shared/types';
 import { ChatView } from '../chat/ChatView';
@@ -23,7 +23,22 @@ import {
   type SessionCore
 } from '../session/turns';
 import { useThreadStates } from '../session/store';
+import { ChatQueueStore, applyChatQueueChange, chatQueueSupported, useChatQueue } from '../session/chatQueue';
+import type { ComposerQueue } from '../chat/QueuedMessages';
 import { useWebSearch } from '../webSearch';
+import { createPictureStager, type PictureStager } from './pictureStaging';
+import { windowPictureAttachments } from './windowPicture';
+
+// The chip's picture is re-encoded smaller (windowPicture.ts) and goes up to a
+// remote server while the question is typed (pictureStaging.ts); one stager per
+// overlay window.
+const UPLOADING_PICTURE = 'Uploading the window picture…';
+
+const pictureStager: PictureStager = createPictureStager({
+  prepare: windowPictureAttachments,
+  stage: (att) => window.stem.stageQuickChatPicture(att),
+  discard: (att) => window.stem.discardStagedAttachment(att)
+});
 
 // The overlay only ever shows one conversation, so its slice lives under a single
 // fixed key in the shared session store (the real thread id is tracked separately
@@ -75,6 +90,18 @@ export function QuickChat() {
   // "Ask about this window": the window the user summoned from, shown as a chip
   // until it goes out with the first prompt or the user removes it.
   const [windowChip, setWindowChip] = useState<QuickChatWindow | null>(null);
+  // Its picture is encoded and starts uploading as soon as it shows; a retaken or removed
+  // picture drops the upload that was for the old one.
+  useEffect(() => pictureStager.show(windowChip), [windowChip]);
+  useEffect(() => {
+    // Closing the tab or reloading: forget whatever was staged and not sent.
+    const dispose = () => pictureStager.dispose();
+    window.addEventListener('pagehide', dispose);
+    return () => {
+      window.removeEventListener('pagehide', dispose);
+      dispose();
+    };
+  }, []);
   // The window this overlay session was summoned for, kept after the chip goes
   // out with a prompt: ⌘N starts a fresh question about the same window, the
   // way main keeps the panel docked beside it. A plain summon that resets forgets it.
@@ -376,8 +403,75 @@ export function QuickChat() {
     [core, modelId, effort, serviceTier, format, threadId, updateChatState]
   );
 
+  // The chat queue, as in the main window (session/chatQueue.ts): once the
+  // panel's chat has a thread, a message sent while it answers waits on the
+  // server and goes out as the next turn.
+  const chatQueues = useMemo(() => new ChatQueueStore(), []);
+  const queueDrainsRef = useRef(new Map<string, { turnId: string; ids: string[] }>());
+  const [queueSupported, setQueueSupported] = useState(false);
+  useEffect(() => {
+    void chatQueueSupported().then(setQueueSupported);
+  }, []);
+  useEffect(
+    () =>
+      window.stem.onChatQueueChanged((change) =>
+        applyChatQueueChange(
+          core,
+          chatQueues,
+          queueDrainsRef.current,
+          change,
+          change.threadId === threadIdRef.current ? QC_KEY : null
+        )
+      ),
+    [core, chatQueues]
+  );
+  useEffect(() => {
+    if (!queueSupported || !threadId) return;
+    const id = threadId;
+    void window.stem.listChatQueue(id).then((items) => chatQueues.set(id, items), () => undefined);
+  }, [queueSupported, threadId, chatQueues]);
+  const queueItems = useChatQueue(chatQueues, threadId);
+  const chatQueue = useMemo<ComposerQueue | undefined>(() => {
+    if (!queueSupported || !threadId) return undefined;
+    const id = threadId;
+    return {
+      items: queueItems,
+      enqueue: async (text, attachments, steer) => {
+        const item = await window.stem.enqueueChatMessage({
+          input: text,
+          threadId: id,
+          surface: 'quickChat',
+          model: modelId ?? undefined,
+          effort: effort ?? undefined,
+          serviceTier,
+          attachments: attachments.length ? attachments : undefined
+        });
+        if (steer && item.canSteer && item.state === 'queued') await window.stem.steerQueuedMessage(item.id);
+      },
+      update: async (qid, text) => {
+        await window.stem.updateQueuedMessage(qid, text);
+      },
+      remove: async (qid) => {
+        await window.stem.removeQueuedMessage(qid);
+      },
+      steer: async (qid) => {
+        await window.stem.steerQueuedMessage(qid);
+      },
+      sendNow: () => window.stem.sendChatQueue(id),
+      take: async () => (await window.stem.takeChatQueue(id)).map((t) => ({ text: t.text, attachments: t.attachments ?? [] }))
+    };
+  }, [queueSupported, threadId, queueItems, modelId, effort, serviceTier]);
+
   const onInterrupt = useCallback(async () => {
-    await interruptActiveTurn(core, { pendingKey: QC_KEY });
+    await interruptActiveTurn(core, {
+      pendingKey: QC_KEY,
+      // A send still waiting for its window picture's upload is stopped in main,
+      // before any turn exists (and the upload is discarded there).
+      interrupt: async (turnId) => {
+        if (await window.stem.cancelQuickChatStart(turnId)) return;
+        await window.stem.interruptTurn(turnId);
+      }
+    });
   }, [core]);
 
   const onRetry = useCallback(
@@ -576,6 +670,28 @@ export function QuickChat() {
     }
   }
 
+  // A pause in typing hands the draft to the server so the turn's memory and
+  // skill matching runs before Send (main window: App's onDraftPause). The
+  // compact bar is its own input; once a chat is open the composer does it.
+  const prefetchDraft = useCallback((text: string) => {
+    const id = threadIdRef.current;
+    window.stem
+      .prefetchTurn({ text, ...(id ? { threadId: id } : {}) })
+      // quiet: an older server without the channel, or offline — Send just does the work itself.
+      .catch(() => undefined);
+  }, []);
+  const lastCompactDraft = useRef<string | null>(null);
+  useEffect(() => {
+    if (threadId || noteMode) return;
+    const text = input.trim();
+    if (!text || text.startsWith('/') || text === lastCompactDraft.current) return;
+    const timer = window.setTimeout(() => {
+      lastCompactDraft.current = text;
+      prefetchDraft(text);
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [input, threadId, noteMode, prefetchDraft]);
+
   function submitCompact() {
     const text = input.trim();
     if (!text) return;
@@ -591,17 +707,26 @@ export function QuickChat() {
     }
     setInput('');
     const chip = windowChip;
-    setWindowChip(null);
     if (!chip) {
+      setWindowChip(null);
       onSend(text, []);
       return;
     }
+    // Taken before the chip goes, so dropping the chip does not discard the
+    // upload this send is about to use.
+    const taken = pictureStager.take(chip);
+    setWindowChip(null);
     // The picture goes as an ordinary image attachment (so the chat shows what
-    // was asked about); main adds the window's text by its id.
-    const picture: TurnAttachment[] = chip.imageBase64
-      ? [{ name: `${chip.app} window.jpg`, dataBase64: chip.imageBase64, mime: 'image/jpeg' }]
-      : [];
-    onSend(text, picture, chip.windowId);
+    // was asked about); main sends the upload staged for it instead of the bytes
+    // and adds the window's text by its id.
+    void taken.then(({ attachments, uploading }) => {
+      void onSend(text, attachments, chip.windowId);
+      if (!uploading) return;
+      // Sent before the picture finished uploading: say what the wait is.
+      const label = UPLOADING_PICTURE;
+      updateChatState((s) => (s.running ? { ...s, activity: label } : s));
+      void uploading.then(() => updateChatState((s) => (s.activity === label ? { ...s, activity: null } : s)));
+    });
   }
 
   const fastTier = selectedModel?.serviceTiers.find((t) => t.id === 'priority');
@@ -620,8 +745,8 @@ export function QuickChat() {
         onClick={() => toggleWebSearch(!searchOn)}
         title={
           searchOn
-            ? 'Web search on — Stem may search the live web, with citations'
-            : 'Web search off — Stem answers from what it already knows'
+            ? 'Web search on: may search the live web, with citations'
+            : 'Web search off: answers from what it already knows'
         }
       >
         <Globe size={13} /> Web
@@ -639,7 +764,7 @@ export function QuickChat() {
             <Sparkles className="qc-mark" size={18} />
             {tabs ? <TabStrip tabs={tabs} onClose={closeTab} /> : <span className="qc-spacer" />}
             {tabs && (
-              <button className="qc-act" title="Shrink to a pill beside the window (⌘M)" aria-label="Shrink" onClick={() => void window.stem.minimizeQuickChat()}>
+              <button className="qc-act" title="Shrink to a pill (⌘M)" aria-label="Shrink" onClick={() => void window.stem.minimizeQuickChat()}>
                 <Minus size={15} />
               </button>
             )}
@@ -688,6 +813,8 @@ export function QuickChat() {
             webSearch={searchOn}
             onToggleWebSearch={toggleWebSearch}
             onNoteSaved={() => window.stem.hideQuickChat()}
+            onDraftPause={prefetchDraft}
+            queue={chatQueue}
           />
         </div>
         <McpApprovalCard />
@@ -785,7 +912,7 @@ export function QuickChat() {
                 type="button"
                 className={serviceTier === 'priority' ? 'active' : ''}
                 onClick={() => setServiceTier(serviceTier === 'priority' ? null : 'priority')}
-                title={`${fastTier?.description ?? '1.5× speed, increased usage'} — off means standard speed`}
+                title={`${fastTier?.description ?? '1.5× speed, increased usage'}; off is standard speed`}
               >
                 <Zap size={13} /> Fast
               </button>
@@ -797,7 +924,7 @@ export function QuickChat() {
               type="button"
               className={noteMode ? 'active' : ''}
               onClick={toggleNoteMode}
-              title="Save a note to memory — or type /note or //"
+              title="Save a note to memory"
             >
               <NotebookPen size={13} /> Note
             </button>
@@ -913,7 +1040,7 @@ function TabStrip({ tabs, onClose }: { tabs: QuickChatTabs; onClose(id: string):
       <button
         type="button"
         className="qc-act"
-        title={tabs.canAdd ? 'New tab about this window (⌘T)' : 'This window has as many tabs as it can hold'}
+        title={tabs.canAdd ? 'New tab about this window (⌘T)' : 'Tab limit reached'}
         aria-label="New tab"
         disabled={!tabs.canAdd}
         onClick={() => void window.stem.newQuickChatTab()}
@@ -975,6 +1102,8 @@ function WindowChip({
 }) {
   const [busy, setBusy] = useState(false);
   const [offerError, setOfferError] = useState<string | null>(null);
+  useSyncExternalStore(pictureStager.subscribe, pictureStager.version);
+  const upload = pictureStager.status();
   const noScreen = chip.missing.includes('screen');
   const noText = chip.missing.includes('accessibility');
   const name = chip.title && chip.title !== chip.app ? `${chip.app} — ${chip.title}` : chip.app;
@@ -1010,7 +1139,14 @@ function WindowChip({
         )}
         <span className="qc-chip-text">
           <strong title={name}>{name}</strong>
-          <small>{what}</small>
+          {upload?.state === 'failed' ? (
+            // The early upload failed; Send carries the bytes the old way.
+            <small className="qc-chip-upload-error" title={upload.error}>
+              Picture upload failed ({upload.error}); retrying on send.
+            </small>
+          ) : (
+            <small>{what}</small>
+          )}
         </span>
         {grant && (
           <button type="button" className="qc-chip-btn" onClick={() => void window.stem.openQuickChatPrivacy(grant)}>
@@ -1037,7 +1173,7 @@ function WindowChip({
             offerError ??
             (suggestion.kind === 'enable'
               ? `Your ${suggestion.server} server covers ${suggestion.entry.name} but is turned off`
-              : `${suggestion.entry.name} publishes an official MCP server. Connected, Stem can read and act in ${suggestion.entry.name} beyond this window.`)
+              : `Connect ${suggestion.entry.name}’s official MCP server to let Stem act in it beyond this window.`)
           }
         >
           <PlugZap size={13} />
@@ -1061,7 +1197,7 @@ function WindowChip({
           <button
             type="button"
             className="qc-act"
-            title="Not now — don't offer this again"
+            title="Don't offer again"
             aria-label="Not now"
             onClick={() => onDismissOffer(suggestion.entry.id)}
           >

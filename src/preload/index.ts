@@ -10,6 +10,7 @@ import type {
   AuthProviderId,
   AuthUiEvent,
   BackendEventEnvelope,
+  ChatQueueChanged,
   ChatPinInput,
   ChatPinPatch,
   ChatsSettings,
@@ -67,6 +68,7 @@ import type {
   SkillsMode,
   SkillsSettings,
   StartTurnInput,
+  PrefetchTurnInput,
   StemApi,
   TaskNotifyPayload,
   TaskPromptPatch,
@@ -119,6 +121,20 @@ const api: StemApi = {
     return () => ipcRenderer.removeListener('auth:event', handler);
   },
   startTurn: (input: StartTurnInput) => ipcRenderer.invoke('backend:startTurn', input),
+  prefetchTurn: (input: PrefetchTurnInput) => ipcRenderer.invoke('backend:prefetchTurn', input),
+  enqueueChatMessage: (input: StartTurnInput) => ipcRenderer.invoke('chats:enqueue', input),
+  listChatQueue: (threadId?: string | null) => ipcRenderer.invoke('chats:queueList', threadId ?? null),
+  updateQueuedMessage: (id: string, text: string) => ipcRenderer.invoke('chats:queueUpdate', id, text),
+  removeQueuedMessage: (id: string) => ipcRenderer.invoke('chats:queueRemove', id),
+  steerQueuedMessage: (id: string) => ipcRenderer.invoke('chats:queueSteer', id),
+  takeChatQueue: (threadId: string) => ipcRenderer.invoke('chats:queueTake', threadId),
+  sendChatQueue: (threadId: string) => ipcRenderer.invoke('chats:queueSend', threadId),
+  onChatQueueChanged: (listener: (change: ChatQueueChanged) => void) => {
+    const handler = (_e: unknown, change: ChatQueueChanged) => listener(change);
+    ipcRenderer.on('chats:queueChanged', handler);
+    return () => ipcRenderer.removeListener('chats:queueChanged', handler);
+  },
+  serverChannels: () => ipcRenderer.invoke('client:serverChannels'),
   interruptTurn: (turnId: string) => ipcRenderer.invoke('backend:interruptTurn', turnId),
   newConversation: () => ipcRenderer.invoke('backend:newConversation'),
   openFiles: () => ipcRenderer.invoke('dialog:openFiles'),
@@ -545,6 +561,9 @@ const api: StemApi = {
   },
   composeMail: (input: MailComposeInput) => ipcRenderer.invoke('mail:compose', input),
   stageAttachment: (att: TurnAttachment) => ipcRenderer.invoke('attachments:stage', att),
+  discardStagedAttachment: (att: TurnAttachment) => ipcRenderer.invoke('attachments:discard', att),
+  stageQuickChatPicture: (att: TurnAttachment) => ipcRenderer.invoke('quickchat:stagePicture', att),
+  cancelQuickChatStart: (turnId: string): Promise<boolean> => ipcRenderer.invoke('quickchat:cancelStart', turnId),
   // The third argument rides only when there is something in it: a server
   // predating it rejects a 3-arg call outright, and a plain reply must keep
   // working across that skew.

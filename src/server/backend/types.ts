@@ -385,15 +385,28 @@ export interface TaskBridge {
  *  2. A new backend that lacks a feature in the method surface below should
  *     degrade gracefully (e.g. emit nothing) rather than change these shapes.
  */
+/** What prefetchTurn runs on: the client's draft, with its persona resolved to whether recall applies. */
+export interface DraftPrefetch {
+  threadId?: string;
+  text: string;
+  private?: boolean;
+  /** False when the chat's persona has recall off. */
+  recall?: boolean;
+}
+
 export interface ChatBackend extends EventEmitter {
   // lifecycle / auth
   status(): Promise<RuntimeStatus>;
+  /** Run a turn's retrieval for a draft ahead of Send (pi runtime only). */
+  prefetchTurn?(input: DraftPrefetch): void;
   login(): Promise<RuntimeStatus>;
   restart(): Promise<void>;
   /** Whether a turn is streaming — a config change that needs a respawn waits. */
   isTurnRunning(): boolean;
   /** Re-check the local model servers now, restarting when their list changed. Absent = nothing to check. */
   refreshLocalModels?(): Promise<void>;
+  /** Apply a changed built-in model catalog (newly discovered ChatGPT models). Absent = nothing to apply. */
+  refreshModelCatalog?(): Promise<void>;
   shutdown(timeoutMs?: number): Promise<void>;
   newConversation(): Promise<void>;
   /** Eagerly spawn the backend process and connect MCP servers so the first turn
@@ -426,6 +439,12 @@ export interface ChatBackend extends EventEmitter {
    * message an ordinary delivery.
    */
   steerConsumed?(steerId: string): boolean;
+  /**
+   * Stop a run pi started on this thread on its own after its turn settled
+   * (an extension continuation; see `thread/lateRun`). False when no such run
+   * is going there. Absent = the backend has no late runs.
+   */
+  abortLateRun?(threadId: string): boolean;
   listModels(): Promise<ModelSummary[]>;
 
   // recall seam (one-shot completion used by Stem Recall distillation).

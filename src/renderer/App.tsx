@@ -86,12 +86,15 @@ import {
   type SessionCore
 } from './session/turns';
 import { useThreadStates } from './session/store';
+import { ChatQueueStore, applyChatQueueChange, chatQueueSupported, useChatQueue } from './session/chatQueue';
+import type { ComposerQueue } from './chat/QueuedMessages';
 import { createHistoryRefresher, mergeRefreshedThread } from './session/history';
 import { deletePendingIfCurrent, rekeyPendingIfCurrent } from './pendingTurn';
 import { RequestGate } from './requestGate';
 import { dismissTaskAlert, enqueueTaskAlert } from './taskAlerts';
 import { practiceInput } from './chat/recorder-store';
 import { useVoiceCall } from './chat/voice';
+import { useVoiceHighlight } from './chat/voiceHighlight';
 import { waitForTurnReply } from './session/turnReply';
 import { requestManageIntent } from './manage/intents';
 
@@ -860,6 +863,21 @@ export default function App() {
     [applyServerList]
   );
 
+  // The composer paused on a draft: let the server run its turn's memory and
+  // skill matching now, so Send does not wait for it. A new chat that will be
+  // private says so, and nothing is computed for it.
+  const onDraftPause = useCallback((text: string) => {
+    const threadId = activeThreadIdRef.current;
+    window.stem
+      .prefetchTurn({
+        text,
+        ...(threadId ? { threadId } : {}),
+        ...(threadId === null && pendingDraftPrivateRef.current ? { private: true } : {})
+      })
+      // quiet: an older server without the channel, or offline — Send just does the work itself.
+      .catch(() => undefined);
+  }, []);
+
   const onSend = useCallback(
     async (
       text: string,
@@ -1036,7 +1054,7 @@ export default function App() {
   // undefined = no call; null = a draft the first request will turn into a chat.
   const voiceThreadRef = useRef<string | null | undefined>(undefined);
   const askStem = useCallback(
-    async (request: string): Promise<string> => {
+    async (request: string, onText?: (text: string) => void): Promise<string> => {
       // Requests queue (voiceEvents.ts), and the previous reply's settle can
       // reach this chat's state a frame after its waiter saw it — wait for the
       // chat to go idle rather than be refused as busy.
@@ -1044,7 +1062,7 @@ export default function App() {
       for (let waited = 0; core.store.getThread(key)?.running && waited < VOICE_IDLE_WAIT_MS; waited += 100) {
         await new Promise((r) => setTimeout(r, 100));
       }
-      const waiter = waitForTurnReply((listener) => window.stem.onBackendEvent(listener));
+      const waiter = waitForTurnReply((listener) => window.stem.onBackendEvent(listener), undefined, onText);
       let started = false;
       let answered = false;
       await onSend(request, [], {
@@ -1070,6 +1088,7 @@ export default function App() {
     [onSend, core]
   );
   const voice = useVoiceCall(askStem);
+  useVoiceHighlight(voice.reading);
   const voiceLive = voice.phase !== 'idle';
   const stopVoice = voice.stop;
   useEffect(() => {
@@ -1163,6 +1182,73 @@ export default function App() {
   useEffect(() => {
     window.stem.rendererReady();
   }, []);
+
+  // The chat queue (session/chatQueue.ts): what was sent while a reply ran waits
+  // on the server. Only offered by a server that has it — an older one keeps
+  // the old rule, no sending until the reply ends.
+  const chatQueues = useMemo(() => new ChatQueueStore(), []);
+  const queueDrainsRef = useRef(new Map<string, { turnId: string; ids: string[] }>());
+  const [queueSupported, setQueueSupported] = useState(false);
+  useEffect(() => {
+    void chatQueueSupported().then(setQueueSupported);
+  }, []);
+  useEffect(
+    () =>
+      window.stem.onChatQueueChanged((change) =>
+        applyChatQueueChange(
+          core,
+          chatQueues,
+          queueDrainsRef.current,
+          change,
+          deletedThreadsRef.current.has(change.threadId) ? null : change.threadId
+        )
+      ),
+    [core, chatQueues]
+  );
+  // The open chat's queue as the server holds it now: on open, and again after
+  // a reconnect (pushes missed while the stream was down are gone).
+  useEffect(() => {
+    if (!queueSupported || !activeThreadId) return;
+    const threadId = activeThreadId;
+    const load = () =>
+      void window.stem.listChatQueue(threadId).then(
+        (items) => chatQueues.set(threadId, items),
+        () => undefined
+      );
+    load();
+    return window.stem.onResync(load);
+  }, [queueSupported, activeThreadId, chatQueues]);
+  const queueItems = useChatQueue(chatQueues, activeThreadId);
+  const chatQueue = useMemo<ComposerQueue | undefined>(() => {
+    if (!queueSupported || !activeThreadId) return undefined;
+    const threadId = activeThreadId;
+    return {
+      items: queueItems,
+      enqueue: async (text, attachments, steer) => {
+        const item = await window.stem.enqueueChatMessage({
+          input: text,
+          threadId,
+          model: modelId ?? undefined,
+          effort: effort ?? undefined,
+          serviceTier,
+          attachments: attachments.length ? attachments : undefined
+        });
+        if (steer && item.canSteer && item.state === 'queued') await window.stem.steerQueuedMessage(item.id);
+      },
+      update: async (id, text) => {
+        await window.stem.updateQueuedMessage(id, text);
+      },
+      remove: async (id) => {
+        await window.stem.removeQueuedMessage(id);
+      },
+      steer: async (id) => {
+        await window.stem.steerQueuedMessage(id);
+      },
+      sendNow: () => window.stem.sendChatQueue(threadId),
+      take: async () =>
+        (await window.stem.takeChatQueue(threadId)).map((t) => ({ text: t.text, attachments: t.attachments ?? [] }))
+    };
+  }, [queueSupported, activeThreadId, queueItems, modelId, effort, serviceTier]);
 
   const onInterrupt = useCallback(async () => {
     // Stops only the chat you're viewing; background chats keep running.
@@ -2073,8 +2159,7 @@ export default function App() {
         // a button that teaches people to press it twice.
         <div className="offline-banner" role="status">
           <span className="offline-banner-msg">
-            Stem can’t reach its server — you can read what’s already here, but not send. Memory, skills and
-            search are unavailable until it’s back.
+            Stem can’t reach its server. Read-only until it’s back.
           </span>
         </div>
       )}
@@ -2115,10 +2200,10 @@ export default function App() {
           <div className="update-banner" role="status">
             <span className="update-banner-msg">
               {updateOffer(update) === 'restart'
-                ? `Stem ${update.available} is ready — it installs when you restart.`
+                ? `Stem ${update.available} is ready; it installs when you restart.`
                 : update.state === 'error'
-                  ? `Stem ${update.available} is out, but the download didn't finish. Get it from the release page.`
-                  : `Stem ${update.available} is out. Yours keeps working; update when it suits you.`}
+                  ? `Stem ${update.available} is out, but the download failed. Get it from the release page.`
+                  : `Stem ${update.available} is out. Update when it suits you.`}
             </span>
             <button className="update-banner-btn" onClick={() => void window.stem.installUpdate()}>
               {updateOffer(update) === 'restart' ? 'Restart now' : 'Get the update'}
@@ -2219,7 +2304,9 @@ export default function App() {
           onToggleWebSearch={toggleWebSearch}
           reportDraft={previewActive}
           onDraftChange={setPreviewDraft}
+          onDraftPause={onDraftPause}
           pinboard
+          queue={chatQueue}
         />
         </div>
       </main>
@@ -2408,7 +2495,7 @@ export default function App() {
         <strong>
           Stem
           {activeChatPrivate && !mailView && (
-            <span className="private-pill" title="Private chat — nothing here is saved to memory or read from it">
+            <span className="private-pill" title="Private: not saved to memory or recalled">
               <Lock size={10} /> Private
             </span>
           )}

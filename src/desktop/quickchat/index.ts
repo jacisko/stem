@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { globalShortcut, ipcMain, shell, type BrowserWindow, type WebContents } from 'electron';
+import { quickChatPictures, type PictureClaim } from './staged-pictures';
 import { log } from '../../server/log';
 import { handleLocal, handleLocalFrom } from '../ipc-bridge';
 import {
@@ -39,6 +40,7 @@ import { PillTurns, type PillEventParams } from './pill-turns';
 import { activityLabel } from '../../shared/activity';
 import type {
   BackendEventEnvelope,
+  ChatQueueChanged,
   ItemEventParams,
   LiveTurnInfo,
   ManageIntent,
@@ -46,6 +48,7 @@ import type {
   MenuCommand,
   QuickChatHandoff,
   QuickChatPrompt,
+  TurnAttachment,
   QuickChatSettings,
   QuickChatShortcutStatus,
   QuickChatStatus,
@@ -1230,7 +1233,23 @@ export function createQuickChat(deps: QuickChatDeps): QuickChatSurface {
    * the thread (so its events route correctly from the very first event), then
    * hide the plain panel and raise the HUD — the disappear→HUD half of the cycle.
    */
-  async function runQuickChat(panel: Panel, prompt: QuickChatPrompt): Promise<StartTurnResult> {
+  /** Sends waiting for their window picture's upload, by turn id: Stop cancels them here. */
+  const waitingForPicture = new Map<string, () => void>();
+
+  /**
+   * The attachments a send carries once its staged picture is ready, or null
+   * when Stop came first. Only a send whose upload is still running waits.
+   */
+  function pictureFor(turnId: string, picture: PictureClaim | null, given: TurnAttachment[] | undefined): Promise<TurnAttachment[] | null> {
+    if (!picture) return Promise.resolve(given ?? []);
+    if (!picture.waiting()) return picture.ready;
+    return new Promise<TurnAttachment[] | null>((resolve) => {
+      waitingForPicture.set(turnId, () => resolve(null));
+      picture.ready.then(resolve, () => resolve(given ?? []));
+    }).finally(() => waitingForPicture.delete(turnId));
+  }
+
+  async function runQuickChat(panel: Panel, prompt: QuickChatPrompt, picture: PictureClaim | null = null): Promise<StartTurnResult> {
     const { overlay } = panel;
     // Start the disappear→HUD half of the cycle immediately — before the (async)
     // thread creation — so the panel never flashes the half-laid-out panel.
@@ -1273,11 +1292,23 @@ export function createQuickChat(deps: QuickChatDeps): QuickChatSurface {
         });
       }
 
-      const windowContext = await windowContextFor(panel, prompt.windowId);
+      // The window picture normally went up while the question was typed; a
+      // send that beat its upload waits for it here, with the panel already
+      // showing the question, and Stop during the wait means no turn at all.
+      const [windowContext, attachments] = await Promise.all([
+        windowContextFor(panel, prompt.windowId),
+        pictureFor(turnId, picture, prompt.attachments)
+      ]);
+      if (!attachments) {
+        picture?.abandon();
+        log('quickchat', 'stopped before the window picture finished uploading');
+      }
       // `surface` is the whole of what makes this a Quick Chat turn: the server
       // resolves the Quick Chat web-search toggle and the main+quickChat
       // instruction composition from it (see backend:startTurn).
-      const result = (await deps.invoke('backend:startTurn', [
+      const result: StartTurnResult = !attachments
+        ? { handled: true, canceled: true, threadId, turnId }
+        : ((await deps.invoke('backend:startTurn', [
         {
           input: prompt.input,
           turnId,
@@ -1287,10 +1318,12 @@ export function createQuickChat(deps: QuickChatDeps): QuickChatSurface {
           serviceTier: prompt.serviceTier,
           format: prompt.format,
           surface: 'quickChat',
-          attachments: prompt.attachments,
+          attachments: attachments.length ? attachments : undefined,
           ...(windowContext ? { windowContext } : {})
         } satisfies StartTurnInput
-      ])) as StartTurnResult;
+      ])) as StartTurnResult);
+      // Stopped before the model saw it: the picture it carried is not needed.
+      if (attachments && result.canceled) picture?.abandon();
       overlay.noteActivity(Date.now());
       if (overlay.handedOff && result.threadId && result.turnId) {
         // The snapshot can be captured while startTurn is still preparing Recall.
@@ -1336,6 +1369,42 @@ export function createQuickChat(deps: QuickChatDeps): QuickChatSurface {
       }
       throw e;
     }
+  }
+
+  /** Turns the chat queue started, by thread, until their start is known good. */
+  const queueDrains = new Map<string, { turnId: string; ids: string[] }>();
+
+  /**
+   * The chat queue (server/chat-queue.ts) sent a chat's waiting messages as its
+   * next turn. No startTurn passed through this process for it, so neither the
+   * pill nor a panel that owns the chat knew a turn was running: the pill kept
+   * "Answer ready" over a reply still being written. Adopt it here, as
+   * runQuickChat does for a turn the panel sends itself. A start that failed
+   * brings the messages back (same ids): stand down again then.
+   */
+  function noteQueueChange(change: ChatQueueChanged): void {
+    const drain = queueDrains.get(change.threadId);
+    if (drain && change.items.some((item) => drain.ids.includes(item.id))) {
+      queueDrains.delete(change.threadId);
+      pillTurns.abandon(drain.turnId);
+      const panel = ownerOf(change.threadId);
+      if (panel && panel.turnId === drain.turnId && panel.overlay.turnRunning) {
+        panel.overlay.settleTurn(Date.now());
+        if (hudShows(panel)) hideHud();
+        if (panel.group) pushTabs(panel.group);
+      }
+    }
+    const sent = change.sent;
+    if (!sent) return;
+    queueDrains.set(change.threadId, { turnId: sent.turnId, ids: sent.ids });
+    pillTurns.submit({ input: sent.text, threadId: change.threadId, turnId: sent.turnId });
+    pillTurns.accepted(sent.turnId);
+    const panel = ownerOf(change.threadId);
+    if (!panel || panel.resetBarrier.pending) return;
+    panel.turnId = sent.turnId;
+    panel.overlay.beginTurn(Date.now());
+    if (panel.group) pushTabs(panel.group);
+    if (!inSight(panel) || miniShown(panel.group)) showPanelHud(panel, { phase: 'working', label: 'Working…' });
   }
 
   return {
@@ -1396,7 +1465,18 @@ export function createQuickChat(deps: QuickChatDeps): QuickChatSurface {
       });
 
       handleLocal('quickchat:shortcutStatus', () => quickChatShortcutStatus());
-      handleLocalFrom('quickchat:run', (sender, prompt: QuickChatPrompt) => runQuickChat(panelFor(sender), prompt));
+      handleLocalFrom('quickchat:run', (sender, prompt: QuickChatPrompt) => {
+        // A picture staged while the question was typed belongs to the turn now.
+        const picture = sender ? quickChatPictures.claim(sender, prompt?.attachments ?? []) : null;
+        return runQuickChat(panelFor(sender), prompt, picture);
+      });
+      // Stop on a send still waiting for its picture's upload: answered here,
+      // before any turn exists. False = not waiting; interrupt the turn as usual.
+      handleLocal('quickchat:cancelStart', (_e, turnId: string) => {
+        const cancel = waitingForPicture.get(turnId);
+        cancel?.();
+        return !!cancel;
+      });
 
       // Forget the calling panel's thread so its next prompt opens a fresh one.
       // A window panel also re-captures its window: the reply is the fresh chip.
@@ -1570,6 +1650,7 @@ export function createQuickChat(deps: QuickChatDeps): QuickChatSurface {
     shortcutStatus: quickChatShortcutStatus,
 
     sendToOverlay(channel, payload) {
+      if (channel === 'chats:queueChanged') noteQueueChange(payload as ChatQueueChanged);
       // Every approval ask and answer funnels through here (live and replayed).
       if (APPROVAL_REQUESTS.has(channel) || APPROVAL_RESOLUTIONS.has(channel)) noteApproval(channel, payload);
       if (APPROVAL_REQUESTS.has(channel)) {

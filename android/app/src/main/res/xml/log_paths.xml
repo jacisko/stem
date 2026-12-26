@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The folder the log is copied to for sharing, and the camera's pending shot. -->
+<paths>
+    <cache-path name="logs" path="logs/" />
+    <files-path name="camera" path="camera/" />
+</paths>
