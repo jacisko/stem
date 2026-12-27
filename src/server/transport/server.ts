@@ -5,7 +5,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { connect, type AddressInfo, type Socket } from 'node:net';
 import { Transform, type Readable } from 'node:stream';
 import { promisify } from 'node:util';
-import { gzip } from 'node:zlib';
+import { createGunzip, gzip } from 'node:zlib';
+import { RPC_FEATURE_GZIP_BODY } from '../../shared/rpc-features';
 import { log } from '../log';
 import { presentedToken, requestOriginProblem, type DeviceRole, type OriginPolicy } from './auth';
 import type { DeviceKind } from '../../shared/types';
@@ -272,6 +273,12 @@ export interface TransportServerOptions {
    */
   stageUpload?(name: string, body: Readable): Promise<UploadHandle>;
   /**
+   * Forget a staged upload the client says it never used (DELETE
+   * /upload?handle=…). Answers whether anything went. Omitted = no such route;
+   * the age sweep still collects it.
+   */
+  discardUpload?(handle: string): Promise<boolean>;
+  /**
    * Resolve a path from GET /files/<rel> to something safe to send, or null when
    * it names anything the client is not entitled to. THE authorization decision
    * for that route: this file does no containment checking of its own, because a
@@ -464,9 +471,15 @@ function readBody(req: IncomingMessage, limit: number): Promise<string> {
       rejectBody(new BodyTooLarge());
       return;
     }
+    // A gzipped body (RPC_FEATURE_GZIP_BODY) is capped twice: the wire bytes by
+    // the declared length above, the inflated bytes here, so a small bomb
+    // cannot expand past the same limit a plain body has.
+    const zipped = /^\s*gzip\s*$/i.test(String(req.headers['content-encoding'] ?? ''));
+    const source: Readable = zipped ? req.pipe(createGunzip()) : req;
+    if (zipped) req.on('error', rejectBody);
     const chunks: Buffer[] = [];
     let size = 0;
-    req.on('data', (chunk: Buffer) => {
+    source.on('data', (chunk: Buffer) => {
       size += chunk.length;
       if (size > limit) {
         rejectBody(new BodyTooLarge());
@@ -475,8 +488,8 @@ function readBody(req: IncomingMessage, limit: number): Promise<string> {
       }
       chunks.push(chunk);
     });
-    req.on('end', () => resolveBody(Buffer.concat(chunks).toString('utf8')));
-    req.on('error', rejectBody);
+    source.on('end', () => resolveBody(Buffer.concat(chunks).toString('utf8')));
+    source.on('error', rejectBody);
   });
 }
 
@@ -778,7 +791,7 @@ export async function startTransportServer(opts: TransportServerOptions): Promis
       sendJson(res, gated.status, { ok: false, error: gated.error });
       return;
     }
-    sendJson(res, 200, { ok: true, result: [...opts.registeredChannels()] });
+    sendJson(res, 200, { ok: true, result: [...opts.registeredChannels()], features: [RPC_FEATURE_GZIP_BODY] });
   }
 
   async function handleEvents(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -890,6 +903,25 @@ export async function startTransportServer(opts: TransportServerOptions): Promis
       log('transport', 'upload failed', { error });
       sendJson(res, 500, { ok: false, error });
     }
+  }
+
+  /**
+   * Forget one staged upload. Behind the same gate as POST /upload; the handle
+   * is a random uuid the server handed out, checked against its shape by
+   * discardStagedUpload before it goes anywhere near a path.
+   */
+  async function handleDiscardUpload(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!opts.discardUpload) {
+      sendJson(res, 404, { ok: false, error: 'not found' });
+      return;
+    }
+    const gated = await gate(req);
+    if ('error' in gated) {
+      sendJson(res, gated.status, { ok: false, error: gated.error });
+      return;
+    }
+    const handle = new URL(req.url ?? '/', 'http://stem.invalid').searchParams.get('handle') ?? '';
+    sendJson(res, 200, { ok: true, result: { removed: await opts.discardUpload(handle) } });
   }
 
   /**
@@ -1034,6 +1066,8 @@ export async function startTransportServer(opts: TransportServerOptions): Promis
             ? handleChannels(req, res)
             : path === '/upload' && req.method === 'POST'
               ? handleUpload(req, res)
+              : path === '/upload' && req.method === 'DELETE'
+                ? handleDiscardUpload(req, res)
               : path.startsWith('/files/') && req.method === 'GET'
                 ? handleDownload(req, res)
                 : path === '/pair' && req.method === 'POST'

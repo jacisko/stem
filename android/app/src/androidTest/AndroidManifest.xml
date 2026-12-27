@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Stands in for another app that offers a file. Exported, because the app under test is another package. -->
+        <provider
+            android:name="sk.awantech.stem.TestImageProvider"
+            android:authorities="sk.awantech.stem.test.images"
+            android:exported="true" />
+    </application>
+</manifest>

@@ -1,5 +1,5 @@
 import { eventTurnId, isSettledMethod } from '../shared/settledTurns';
-import { usesGteMemory } from '../shared/recall-recommended';
+import { GTE_MEMORY_ID, usesGteMemory } from '../shared/recall-recommended';
 import { onMailWorkChanged, recordInnerWork } from './mail/work';
 import { join } from 'node:path';
 import dns from 'node:dns';
@@ -26,6 +26,7 @@ import {
   type IpcDeps
 } from './ipc';
 import { degrade } from './degrade';
+import { refreshCodexDiscovery } from './pi/codex-discovery';
 import { createServerUpgrader } from './upgrade';
 import { InterStemService } from './interstem/service';
 import { log } from './log';
@@ -70,7 +71,8 @@ import {
   type TransportEndpoint
 } from './startup/transport';
 import { setActivityEmitter } from './activity';
-import { foldTurnEvent, liveTurnCount, noteTurnStart } from './live-turns';
+import { foldTurnEvent, liveTurnCount, liveTurnIdFor, noteTurnStart } from './live-turns';
+import { ChatQueue } from './chat-queue';
 import { startTurnOnce } from './start-turn-once';
 import { pushApprovalRequest, pushMailReceived, pushPersonMail, pushTurnFinished, type ApprovalPushKind } from './push';
 import { mailShareOpened } from './share/notice';
@@ -138,6 +140,7 @@ import type {
   QuickChatSettings,
   RuntimeStatus,
   StartTurnInput,
+  PrefetchTurnInput,
   StartTurnResult
 } from '../shared/types';
 import type { CallerContext } from './ipc/guard';
@@ -243,6 +246,21 @@ function emit(channel: string, payload: unknown): void {
   pushToClients(channel, payload);
 }
 
+/** Chat messages sent while a reply runs (server/chat-queue.ts). */
+const chatQueue = new ChatQueue({
+  liveTurn: liveTurnIdFor,
+  // Assigned where backend:startTurn is registered; a drain only ever runs
+  // after a turn, so after that.
+  startTurn: (caller, input) => {
+    if (!startQueuedTurn) throw new Error('The chat backend is not ready.');
+    return startQueuedTurn(caller, input);
+  },
+  steerTurn: (turnId, message) => runtime?.steerTurn?.(turnId, message) ?? Promise.resolve(null),
+  steerConsumed: (steerId) => runtime?.steerConsumed?.(steerId) ?? false,
+  emit: (payload) => emit('chats:queueChanged', payload)
+});
+let startQueuedTurn: ((caller: CallerContext, input: StartTurnInput) => Promise<StartTurnResult>) | null = null;
+
 /**
  * The other half of "something happened": wake a phone that is not looking at
  * the stream. Every call is beside an emit(), never instead of one — the SSE
@@ -278,6 +296,31 @@ function chooseDefaultModel(models: ModelSummary[]): string | null {
 }
 
 /**
+ * Ask ChatGPT which models it serves now, so one launched after this build's
+ * pi release reaches the picker without a Stem update (pi/codex-discovery.ts).
+ * Nothing to do when not signed in to ChatGPT.
+ */
+let codexDiscovery: Promise<void> | null = null;
+function discoverCodexModels(): Promise<void> {
+  if (E2E) return Promise.resolve();
+  codexDiscovery ??= (async () => {
+    // quiet: a failed refresh reads as signed out, and then there is nothing to ask.
+    const token = await providerAuth?.accessToken('openai-codex').catch(() => undefined);
+    if (!token) return;
+    const { changed, added } = await refreshCodexDiscovery(token);
+    if (changed) log('pi', 'ChatGPT serves models this pi does not list; adding them', { added });
+    if (changed) await runtime?.refreshModelCatalog?.();
+  })()
+    .catch((err) => degrade('pi.codexDiscovery', 'kept the last known list of ChatGPT models', err))
+    .finally(() => {
+      codexDiscovery = null;
+    });
+  return codexDiscovery;
+}
+const CODEX_DISCOVERY_DELAY_MS = 20_000;
+const CODEX_DISCOVERY_EVERY_MS = 60 * 60 * 1000;
+
+/**
  * Post-sign-in sequence: persist a default model matching the new provider,
  * restart pi so it re-reads auth.json (it loads credentials once at spawn),
  * and bring up the scheduler. Returns the fresh status for the renderer.
@@ -309,6 +352,7 @@ async function onAuthenticated(): Promise<RuntimeStatus> {
   });
   void scheduler?.start();
   recoverDroppedMail();
+  void discoverCodexModels();
   return runtime!.status();
 }
 
@@ -473,9 +517,55 @@ function registerIpc(): void {
     }
   });
 
+  // The composer's draft while the user pauses typing: the turn's retrieval
+  // runs now so Send finds it done (PiRuntime.prefetchTurn). Answers at once;
+  // the work goes on in the background, and nothing about it is reported.
+  registerServer('backend:prefetchTurn', async (_e, input: PrefetchTurnInput) => {
+    if (!runtime?.prefetchTurn) return;
+    if (typeof input?.text !== 'string' || input.text.length > 20_000) return;
+    // quiet: a persona this client may not use gets no prefetch; Send reports the refusal.
+    const persona = input.personaId ? await resolveClientPersona(input.personaId).catch(() => undefined) : null;
+    if (persona === undefined) return;
+    runtime.prefetchTurn({
+      threadId: typeof input.threadId === 'string' ? input.threadId : undefined,
+      text: input.text,
+      private: input.private === true,
+      recall: persona?.recall !== false
+    });
+  });
   registerServer('backend:startTurn', (e, input: StartTurnInput) =>
-    startTurnOnce(input.turnId, () => startTurnNow(e, input))
+    startTurnOnce(input.turnId, () => startTurnTracked(e, input))
   );
+  // A start in flight counts as busy for the chat queue (server/chat-queue.ts):
+  // the prompt build can take seconds before the turn is live, and a message
+  // sent in that gap must wait for this turn rather than race it.
+  async function startTurnTracked(e: CallerContext, input: StartTurnInput): Promise<StartTurnResult> {
+    const end = chatQueue.beginStart(input.threadId);
+    try {
+      return await startTurnNow(e, input);
+    } finally {
+      end();
+    }
+  }
+  // Messages sent while a chat's reply runs: queued here, sent as one next
+  // turn when it ends, or steered into it (server/chat-queue.ts).
+  registerServer('chats:enqueue', async (e, input: StartTurnInput) => {
+    const rawAttachment = await transportedRawPath(e, (input.attachments ?? []).map((att) => att.path));
+    if (rawAttachment) {
+      throw new Error(
+        'Attachments over the transport carry upload handles or inline bytes, never server paths — POST the file to /upload first.'
+      );
+    }
+    lastInteractiveAt = Date.now();
+    return chatQueue.enqueue(e, input);
+  });
+  startQueuedTurn = startTurnTracked;
+  registerServer('chats:queueList', (_e, threadId?: string | null) => chatQueue.list(threadId ?? undefined));
+  registerServer('chats:queueUpdate', (_e, id: string, text: string) => chatQueue.update(id, text));
+  registerServer('chats:queueRemove', (_e, id: string) => chatQueue.remove(id));
+  registerServer('chats:queueTake', (_e, threadId: string) => chatQueue.take(threadId));
+  registerServer('chats:queueSend', (_e, threadId: string) => chatQueue.send(threadId));
+  registerServer('chats:queueSteer', (_e, id: string) => chatQueue.steer(id));
   async function startTurnNow(e: CallerContext, input: StartTurnInput): Promise<StartTurnResult> {
     // From a transported device, an attachment path can only name a file on
     // the SERVER — the remote clients upload first and pass staging handles
@@ -758,8 +848,9 @@ function registerIpc(): void {
       (before.reranker.mode !== after.reranker.mode || before.reranker.localModel !== after.reranker.localModel
         || usesGteMemory(before) !== usesGteMemory(after))
     ) {
-      // GTE runs in its own worker (gte-fact-pilot.ts); choosing it unloads the catalog reranker.
-      if (after.reranker.mode === 'local' && !usesGteMemory(after)) embedManager.reconfigureRerank(resolveRerankSpec(after));
+      // GTE runs in its own worker (gte-memory.ts); choosing it unloads the catalog reranker.
+      const spec = after.reranker.mode === 'local' && !usesGteMemory(after) ? resolveRerankSpec(after) : null;
+      if (spec) embedManager.reconfigureRerank(spec);
       else if (before.reranker.mode === 'local' && !usesGteMemory(before)) embedManager.reconfigureRerank(null);
     }
     if (patch.reranker || patch.embeddings) emit('reranker:factStatus', await getFactRerankStatus());
@@ -797,14 +888,14 @@ function registerIpc(): void {
     }
     const rr = retrieval.reranker;
     if (rr.mode === 'off') return { ok: false, detail: 'Reranker is off.' };
-    if (rr.factModel === 'gte-memory-20260905-epoch2') {
+    if (rr.factModel === GTE_MEMORY_ID) {
       retryFactRerank();
-      const pilot = await getFactRerankStatus();
-      if (!pilot.installed && !pilot.downloadable) return { ok: false, detail: 'Stem GTE Memory is unavailable on this Stem host.' };
-      if (pilot.status.state === 'error') return { ok: false, detail: pilot.status.error ?? 'Stem GTE Memory failed to load.' };
-      if (pilot.status.state !== 'ready') return { ok: true, detail: 'Preparing Stem GTE Memory; wait for Ready before comparing.' };
+      const gte = await getFactRerankStatus();
+      if (!gte.installed && !gte.downloadable) return { ok: false, detail: 'Stem GTE Memory is unavailable on this Stem host.' };
+      if (gte.status.state === 'error') return { ok: false, detail: gte.status.error ?? 'Stem GTE Memory failed to load.' };
+      if (gte.status.state !== 'ready') return { ok: true, detail: 'Preparing Stem GTE Memory; wait for Ready before comparing.' };
       const client = await getFactRerankClient();
-      if (client?.modelId !== 'gte-memory-20260905-epoch2') {
+      if (client?.modelId !== GTE_MEMORY_ID) {
         return { ok: false, detail: 'Stem GTE Memory is not active. Check the selected model and try again.' };
       }
       try {
@@ -819,6 +910,7 @@ function registerIpc(): void {
     // contract as the embeddings branch above.
     if (!embedManager) return { ok: false, detail: 'Embedding worker not started yet.' };
     const spec = resolveRerankSpec(retrieval);
+    if (!spec) return { ok: false, detail: 'No reranker model is selected.' };
     embedManager.ensureRerank(spec, { force: true });
     const st = embedManager.rerankStatus();
     if (st.state === 'error') return { ok: false, detail: st.error ?? 'model failed to load' };
@@ -865,6 +957,9 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
   // In-app provider sign-in for the onboarding wizard. Writes the same isolated
   // auth.json the pi subprocess reads; progress is pushed to the client.
   providerAuth = new ProviderAuth(join(piHome(), 'auth.json'), (event) => emit('auth:event', event));
+  // New ChatGPT models: checked shortly after start (off the boot path) and hourly.
+  setTimeout(() => void discoverCodexModels(), CODEX_DISCOVERY_DELAY_MS).unref();
+  setInterval(() => void discoverCodexModels(), CODEX_DISCOVERY_EVERY_MS).unref();
 
   // True while a turn runs on any surface — a desktop window, a phone — or the
   // user interacted within `idleMs`. Drives the scheduler's defer/preempt signal
@@ -1195,6 +1290,17 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     // phone role gone the narrowing selected every connected client anyway, and
     // the claim it read (`client:claimThread`) had no other reader — so both went.
     emit('backend:event', event);
+    // The chat queue follows the same stream: a steered message the model has
+    // read leaves the queue, and a chat whose turn ended sends what waited.
+    if (threadId && event.method === 'turn/steered') {
+      const steerId = (event.params as { steerId?: unknown } | undefined)?.steerId;
+      if (typeof steerId === 'string') chatQueue.steerRead(threadId, steerId);
+    } else if (threadId && isSettledMethod(event.method)) {
+      chatQueue.settled(threadId, eventTurnId(event.params), event.method);
+    } else if (threadId && event.method === 'process/exit') {
+      // The worker died under the turn: no terminal event follows.
+      chatQueue.settled(threadId, eventTurnId(event.params), 'turn/failed');
+    }
     // A long turn ending is the second thing worth a phone buzzing for: whoever
     // started it has had half a minute to walk away, and the answer is now
     // sitting there. Short turns push nothing — see MIN_TURN_PUSH_MS, which is
@@ -1297,7 +1403,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       stopScratchSweeper();
       embedManager?.dispose();
       scanManager?.dispose();
-      retrieval.disposeFactPilot();
+      retrieval.disposeGteMemory();
       closeFolderIndexes();
       // Before the transport goes: every held MCP call is waiting on a control
       // frame's answer coming back over a socket that is about to be destroyed,

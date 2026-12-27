@@ -23,7 +23,7 @@ import { imagePreviewDataUrl } from '../server/pi/attachments';
 import { electronHost } from './host';
 import { setHost } from '../server/host';
 import { startServer, type ServerHandle } from '../server';
-import { log } from '../server/log';
+import { flushLogSync, log } from '../server/log';
 import { logFilePath, resolveProfileOverride } from '../server/workspace/paths';
 import { bindServerChannels, handleLocal } from './ipc-bridge';
 import { registerLocalIpc } from './local';
@@ -47,7 +47,7 @@ import { createServerProxy, type ServerProxy } from './proxy';
 import { clientCredentials, resolveServerUrl } from './server-endpoint';
 import { readClientSettings, seedReleaseNotesMarker } from './settings';
 import { applyZoom, installZoom } from './zoom';
-import { currentThemeState, resolveWindowBackground, watchThemes } from './themes';
+import { currentThemeState, nativeThemeSource, resolveWindowBackground, watchThemes } from './themes';
 import { createUpdates } from './updates';
 import { createQuickChat } from './quickchat';
 import { loadRenderer, PRELOAD_SCRIPT } from './renderer-assets';
@@ -215,6 +215,12 @@ let themeState: ThemeState = {
   translucent: false,
   custom: null
 };
+/** Native materials follow the chosen theme; assigning only on change keeps
+ *  nativeTheme's 'updated' event from echoing back into themeChanged. */
+function applyNativeTheme(state: ThemeState): void {
+  const source = nativeThemeSource(state);
+  if (nativeTheme.themeSource !== source) nativeTheme.themeSource = source;
+}
 /** True once the persistent windows exist — see the second-instance handler. */
 let windowsReady = false;
 
@@ -524,6 +530,7 @@ app.whenReady().then(async () => {
   // The stored theme, before any window is created — it decides the chrome color
   // every window is born with.
   themeState = await currentThemeState();
+  applyNativeTheme(themeState);
 
   // Embedded by default: the server runs in this process, on its own loopback
   // socket, and we are its first client. An address from STEM_SERVER_URL or from
@@ -736,6 +743,7 @@ app.whenReady().then(async () => {
   const themeChanged = (state: ThemeState): void => {
     if (state.translucent !== themeState.translucent) applyWindowStyle(mainWindow, state);
     themeState = state;
+    applyNativeTheme(state);
     sendToMain('client:themeChanged', state);
     quickChat.sendToOverlay('client:themeChanged', state);
     quickChat.sendToHud('client:themeChanged', state);
@@ -756,7 +764,8 @@ app.whenReady().then(async () => {
     mirrorHost,
     claudeExport: claudeExport!,
     themeChanged,
-    cachedThread: (threadId) => proxy?.cachedThread(threadId)
+    cachedThread: (threadId) => proxy?.cachedThread(threadId),
+    serverChannels: () => channels
   });
   // A theme file saved, added or removed in the themes folder is the same event
   // as picking one: every window repaints and the picker re-lists.
@@ -906,11 +915,37 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll();
 });
 
+// The wedged quit itself: after 'exit', Electron frees Node's environment, and
+// Node's handle cleanup spins the event loop until every in-flight request is
+// done. A DNS lookup is a blocking getaddrinfo() on a libuv worker that can't be
+// cancelled once it runs, and when the Mac's resolver hangs (offline, after a
+// sleep or network change; the server proxy and heartbeats keep retrying then)
+// it never comes back, so the process sits there with every window gone. JS is
+// over by then, so the watchdog timer above can't fire, and process.exit is
+// a no-op mid-teardown. With a lookup still pending, finish the job ourselves;
+// with none, the normal teardown runs as before.
+const DNS_REQUESTS = new Set(['GetAddrInfoReqWrap', 'GetNameInfoReqWrap']);
+process.on('exit', () => {
+  const lookups = process.getActiveResourcesInfo().filter((name) => DNS_REQUESTS.has(name)).length;
+  if (lookups === 0) return;
+  flushLogSync();
+  try {
+    appendFileSync(
+      logFilePath(),
+      `${new Date().toISOString()} [app] quit: ${lookups} DNS lookup(s) still in flight would hold the exit, killing it\n`
+    );
+  } catch {
+    // quiet: the line is for diagnosis only.
+  }
+  process.kill(process.pid, 'SIGKILL');
+});
+
 // A quit that never finishes leaves Stem half-alive: its hosts are closed but
 // the process stays, and the only way out is Force Quit. Seen on the Mac after
 // long uptimes, with the hosts' close lines in the log and nothing after — so
-// whatever holds the process is past our own teardown (a window that never
-// finishes closing, a native handle). Past the deadline, write down what is
+// whatever holds the process is past our own teardown. The cause found so far
+// (a DNS lookup holding Node's exit) is handled by the 'exit' hook below; this
+// stays for anything else. Past the deadline, write down what is
 // still alive for the next diagnosis and exit anyway. The embedded server gets
 // longer: its drain is legitimate work with its own SIGKILL backstop.
 const QUIT_DEADLINE_MS = 8_000;

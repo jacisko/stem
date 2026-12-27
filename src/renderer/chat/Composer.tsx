@@ -28,7 +28,9 @@ import { dismissCompactNotice, readCompact, startCompact, subscribeCompact } fro
 import { consumePrefill, consumeSheet, dismissRecorderError, dropPractice, readRecorder, subscribeRecorder } from './recorder-store';
 import { RECORDER_ALPHA_TITLE, RecordSheet } from './RecordSheet';
 import { DictateButton, useDictation } from './dictation';
-import { VoiceButton, type VoiceCall } from './voice';
+import { VoiceButton, VoicePanel, type VoiceCall } from './voice';
+import { QueuedMessages, type ComposerQueue } from './QueuedMessages';
+import { IS_MAC } from '../accel';
 
 const MAX_COMPOSER_HEIGHT = 180;
 /** Last `data-squeeze` step of the controls row; see `fitControls`. */
@@ -89,6 +91,10 @@ const CAN_RECORD = typeof navigator !== 'undefined' && /Mac/.test(navigator.plat
 
 /** How long "Pinned to this chat" stays up under the composer. */
 const PIN_NOTICE_MS = 2000;
+// How long the user stops typing before the draft goes to the server for its
+// turn's retrieval to run ahead of Send (onDraftPause). Long enough that a
+// typing burst sends nothing, short enough to beat most "pause, then Enter".
+const DRAFT_PAUSE_MS = 700;
 
 /** Imperative surface so App can push files into the composer (drop overlay). */
 export interface ComposerHandle {
@@ -133,6 +139,8 @@ interface ComposerProps {
    *  Chat, which never remounts mid-draft. */
   draftKey?: string;
   onDraftChange?: (text: string) => void;
+  /** The draft, trimmed as Send trims it, after the user pauses typing. */
+  onDraftPause?: (text: string) => void;
   onNoteSaved?: () => void;
   /** Pin a note to this chat (`/pin <text>`). Absent where there is no board: a
    *  draft, Quick Chat — there the text takes the normal send path. */
@@ -140,6 +148,9 @@ interface ComposerProps {
   /** The window's voice call (App owns it, so it outlives this composer's
    *  remounts). Absent where voice chat is not offered. */
   voice?: VoiceCall;
+  /** The chat queue: present when the server has one and this chat has a
+   *  thread. Enter while a reply runs then queues; ⌘Enter steers. */
+  queue?: ComposerQueue;
 }
 
 /**
@@ -173,9 +184,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   threadId,
   draftKey,
   onDraftChange,
+  onDraftPause,
   onNoteSaved,
   onPinNote,
-  voice
+  voice,
+  queue
 }: ComposerProps, ref) {
   const [draft, setDraft] = useState(() => (draftKey ? readDraft(draftKey).text : ''));
   const dictation = useDictation(draft, setDraft);
@@ -201,11 +214,30 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   useEffect(() => {
     if (!running) setStopping(false);
   }, [running]);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // The queue text a Stop just put back into the field (see takeQueue), so a
+  // retract's restore can still land ahead of it.
+  const takenRef = useRef<string | null>(null);
+  // Stop takes the chat's queued messages back into the field first: Stop means
+  // "wait", and the server holds them rather than send them after a stop.
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+  const takeQueue = useCallback(async () => {
+    const q = queueRef.current;
+    if (!q?.items.some((item) => item.state === 'queued')) return;
+    const taken = await q.take().catch(() => []);
+    if (!taken.length) return;
+    const text = taken.map((t) => t.text).filter(Boolean).join('\n\n');
+    const files = taken.flatMap((t) => t.attachments ?? []);
+    if (text) setDraft((cur) => (cur.trim() ? `${cur.replace(/\s+$/, '')}\n\n${text}` : text));
+    if (files.length) setAttachments((prev) => [...prev, ...files]);
+    takenRef.current = text;
+    textareaRef.current?.focus();
+  }, []);
   const requestStop = useCallback(() => {
     setStopping(true);
-    onInterrupt();
-  }, [onInterrupt]);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+    void takeQueue().finally(onInterrupt);
+  }, [onInterrupt, takeQueue]);
   const controlsRef = useRef<HTMLDivElement>(null);
 
   // Stem's offline mode is read-only by decision, not by accident: there is no
@@ -248,12 +280,35 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       setDraft(pendingRestore.text);
       setAttachments(pendingRestore.attachments);
       textareaRef.current?.focus();
+    } else if (takenRef.current !== null && draft.trim() === takenRef.current.trim()) {
+      // Only what the Stop took back from the queue is there: the retracted
+      // message goes first, in the order they were sent.
+      setDraft(`${pendingRestore.text}\n\n${draft}`);
+      setAttachments([...pendingRestore.attachments, ...attachments]);
+      textareaRef.current?.focus();
     }
+    takenRef.current = null;
     onRestoreConsumed();
   }, [pendingRestore, draft, attachments, onRestoreConsumed]);
 
   // `/note` / `//` quick-note capture: saves the draft straight to memory, no turn.
   const { noteMode, flash: noteFlash, enterNoteMode, exitNoteMode, toggleNoteMode, saveNote } = useNoteMode();
+
+  // A pause in typing hands the draft over once per distinct text, so the
+  // server can prepare the turn (memory and skill matching) before Send. Not
+  // for notes, slash commands, or while a reply runs (the chat's history is
+  // about to change, so the work would not match the turn).
+  const lastPausedDraft = useRef<string | null>(null);
+  useEffect(() => {
+    if (!onDraftPause || noteMode || running || offline) return;
+    const text = draft.trim();
+    if (!text || text.startsWith('/') || text === lastPausedDraft.current) return;
+    const timer = window.setTimeout(() => {
+      lastPausedDraft.current = text;
+      onDraftPause(text);
+    }, DRAFT_PAUSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [draft, noteMode, running, offline, onDraftPause]);
 
   // The `/` menu. Only commands this composer can run are offered: `/pin` needs
   // a board, `/learn` a thread. Escape hides it until the draft stops starting
@@ -351,7 +406,25 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     return () => window.clearTimeout(t);
   }, [recordError]);
 
-  function submit() {
+  /** Queue the field's message (steer: hand it to the running reply at once). */
+  function enqueueDraft(text: string, steer: boolean) {
+    const q = queue!;
+    const files = attachments;
+    setArmed(false);
+    setLiteral(false);
+    setDraft('');
+    setAttachments([]);
+    if (draftKey) clearDraft(draftKey);
+    takenRef.current = null;
+    q.enqueue(text, files, steer).catch((e: unknown) => {
+      // Not queued: the text goes back rather than vanish.
+      setDraft((cur) => (cur.trim() ? `${text}\n\n${cur}` : text));
+      setAttachments((prev) => [...files, ...prev]);
+      setPinNotice({ ok: false, text: e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : "Couldn't queue that message" });
+    });
+  }
+
+  function submit(opts: { steer?: boolean } = {}) {
     if (offline) return;
     dictation.freeze();
     const text = draft.trim();
@@ -366,6 +439,17 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         if (draftKey) clearDraft(draftKey);
         if (onNoteSaved) window.setTimeout(onNoteSaved, NOTE_CONFIRM_MS);
       });
+      return;
+    }
+    // While a reply runs (or messages wait held after a Stop) a message joins
+    // the chat's queue on the server. Commands that act on the chat still wait.
+    const queueing =
+      !!queue &&
+      (running || queue.items.length > 0) &&
+      (literal || (!detectLearnCommand(text) && !detectCompactCommand(text) && text !== '/record' && !detectPinCommand(text)));
+    if (queueing) {
+      if (!text && attachments.length === 0) return;
+      enqueueDraft(text, !!opts.steer && running);
       return;
     }
     if (literal) {
@@ -637,8 +721,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             onClick={() => onToggleWebSearch(!webSearch)}
             title={
               webSearch
-                ? 'Web search on — Stem may search the live web, with citations'
-                : 'Web search off — Stem answers from what it already knows'
+                ? 'Web search on: may search the live web, with citations'
+                : 'Web search off: answers from what it already knows'
             }
           >
             <Globe size={13} />
@@ -650,7 +734,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             type="button"
             className={noteMode ? 'active' : ''}
             onClick={toggleNoteMode}
-            title="Save a note to memory — or type /note or //"
+            title="Save a note to memory"
           >
             <NotebookPen size={13} />
             <span className="ctl-label">Note</span>
@@ -669,7 +753,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               title={
                 recordingHere
                   ? 'Stop recording and write the skill (⌃⌥R)'
-                  : 'Show Stem a task on your Mac — it writes the skill (/record, ⌃⌥R)'
+                  : 'Show Stem a task on your Mac to make a skill (/record, ⌃⌥R)'
               }
             >
               <span className="record-dot" aria-hidden="true" />
@@ -684,8 +768,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         )}
         {showContextMeter && <ContextMeter messages={messages} model={model} />}
       </div>
+      {queue && <QueuedMessages queue={queue} running={running} />}
       <div
-        className={`composer-field${dragOver ? ' drag-over' : ''}${noteMode ? ' note-mode' : ''}`}
+        className={`composer-field${dragOver ? ' drag-over' : ''}${noteMode ? ' note-mode' : ''}${voice && voice.phase !== 'idle' ? ' voice-on' : ''}`}
         onDragOver={(e) => {
           e.preventDefault();
           setDragOver(true);
@@ -721,13 +806,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         )}
         {practicing && !noteMode && (
           <div className="composer-attachments">
-            <span className="attachment-chip record-practice-chip" title="This message starts a practice run of the draft skill">
+            <span className="attachment-chip record-practice-chip" title="Sending starts a practice run">
               <span className="record-dot" aria-hidden="true" />
               <span className="attachment-name">Practicing {practicing.name}</span>
               <button
                 type="button"
                 className="attachment-remove"
-                title="Send as an ordinary message"
+                title="Send normally"
                 onClick={() => threadId && dropPractice(threadId)}
               >
                 <X size={13} />
@@ -792,7 +877,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             <span className={`note-flash${recordError ? '' : ' ok'}`} role="status" aria-live="polite">
               {recordError ??
                 (recorder.state.phase === 'authoring'
-                  ? 'Writing the skill from your recording…'
+                  ? 'Writing the skill…'
                   : recorder.state.phase === 'paused'
                     ? 'Recording paused'
                     : `Recording · ${recorder.state.steps} step${recorder.state.steps === 1 ? '' : 's'}${recorder.state.lastStep ? ` · ${recorder.state.lastStep}` : ''}`)}
@@ -817,6 +902,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             ))}
           </div>
         )}
+        {voice ? <VoicePanel voice={voice} /> : null}
         <div className="composer-row">
           <button
             type="button"
@@ -879,7 +965,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                submit();
+                // ⌘⏎ (Ctrl+Enter elsewhere) while a reply runs: steer it in.
+                submit({ steer: IS_MAC ? e.metaKey : e.ctrlKey });
                 return;
               }
               if (e.key !== 'Escape') return;
@@ -895,7 +982,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 if (running) {
                   e.preventDefault();
                   setArmed(false);
-                  void onRetractActiveTurn();
+                  void takeQueue().finally(() => void onRetractActiveTurn());
                 }
               } else if (escapeAction === 'twoStage') {
                 if (running && !armed) {
@@ -928,6 +1015,18 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           />
           <DictateButton dictation={dictation} disabled={offline} />
           {voice ? <VoiceButton voice={voice} disabled={offline} /> : null}
+          {running && !noteMode && queue && (draft.trim() || attachments.length > 0) && (
+            <button
+              type="button"
+              className="icon-btn send queue"
+              onClick={() => submit()}
+              disabled={offline}
+              title={`Queue — sent when the reply ends (${glyphsFor('send')}); ${glyphsFor('steer')} sends it into the reply now`}
+              aria-label="Queue message"
+            >
+              <ArrowUp size={16} />
+            </button>
+          )}
           {running && !noteMode ? (
             <button
               type="button"
@@ -945,7 +1044,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             <button
               type="button"
               className="icon-btn send"
-              onClick={submit}
+              onClick={() => submit()}
               disabled={offline || (noteMode ? !draft.trim() : !draft.trim() && attachments.length === 0)}
               // Not withKey: Enter is handled by the textarea's own keydown, not
               // by the shortcuts provider, so it is the one keycap here that is
