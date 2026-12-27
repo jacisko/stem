@@ -16,6 +16,13 @@ class TypesTest {
         assertFalse(h.messages[0].optimistic)
     }
 
+    @Test fun historyReadsComplete() {
+        fun read(extra: String) =
+            StemJson.json.decodeFromString<ChatHistory>("""{"threadId":"a","title":"t","messages":[]$extra}""")
+        assertEquals(false, read(""","complete":false""").complete)
+        assertNull(read("").complete)
+    }
+
     @Test fun startTurnInputLeavesOutNulls() {
         val s = StemJson.json.encodeToString(StartTurnInput(input = "x", turnId = "t", format = "md"))
         assertEquals("""{"input":"x","turnId":"t","format":"md"}""", s)

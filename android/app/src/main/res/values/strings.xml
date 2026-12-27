@@ -145,6 +145,7 @@
     <string name="persona_stem">Stem</string>
     <string name="send">Send</string>
     <string name="stop">Stop</string>
+    <string name="stop_and_edit">Stop and edit message</string>
     <string name="slash_note_hint">Save a note to memory</string>
     <string name="slash_learn_hint">Save a skill from the last turn</string>
     <string name="note_to_memory">Note to memory</string>

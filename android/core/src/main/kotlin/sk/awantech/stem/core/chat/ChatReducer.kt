@@ -45,7 +45,7 @@ object ChatReducer {
             is ChatInput.HistoryLoaded -> {
                 if (input.generation < state.appliedHistory) return state to emptyList()
                 r.s = r.s.copy(
-                    messages = HistoryMerge.merge(r.s, input.history.messages),
+                    messages = HistoryMerge.merge(r.s, input.history.messages.withoutTurns(state.retracted)),
                     appliedHistory = input.generation,
                     error = null,
                     loading = false,
@@ -64,8 +64,10 @@ object ChatReducer {
             ChatInput.QueueRowsTaken -> r.s = r.s.copy(queue = r.s.queue.filter { it.steering })
             is ChatInput.Failed -> r.s = r.s.copy(error = input.problem)
             is ChatInput.LocalSend -> r.localSend(input.turnId, input.text, input.files)
-            is ChatInput.SendAccepted -> r.accepted(input)
+            // A late start answer must not settle or restart the chat for a turn that is gone.
+            is ChatInput.SendAccepted -> if (input.turnId !in state.retracted) r.accepted(input)
             is ChatInput.SendRemoved -> r.removed(input.turnId)
+            is ChatInput.TurnRetracted -> r.retract(input.runtimeTurnId)
         }
         return r.s to r.effects
     }
@@ -112,7 +114,7 @@ object ChatReducer {
                 is StreamEvent.Snapshot -> {
                     val id = s.threadId
                     if (id != null) {
-                        val t = e.liveTurns.firstOrNull { it.threadId == id }
+                        val t = e.liveTurns.firstOrNull { it.threadId == id && it.turnId !in s.retracted }
                         if (t != null) {
                             val turn = t.turnId
                             if (!turn.isNullOrEmpty()) s = s.copy(activeTurnId = turn)
@@ -139,7 +141,7 @@ object ChatReducer {
             val c = decode(ChatQueueChanged.serializer(), payload) ?: return
             if (c.threadId != id) return
             s = s.copy(queue = c.items)
-            c.sent?.let { sent ->
+            c.sent?.takeUnless { it.turnId in s.retracted }?.let { sent ->
                 s = s.copy(
                     messages = queueSent(s.messages, sent),
                     foreignTurns = s.foreignTurns + sent.turnId,
@@ -159,6 +161,7 @@ object ChatReducer {
         private fun apply(method: String, p: JsonElement) {
             val eventThread = p.str("threadId")
             val eventTurn = p.str("turnId") ?: p.obj("turn").str("id")
+            if (eventTurn != null && eventTurn in s.retracted) return
             if (method == "process/exit") {
                 if (p is JsonObject && "threadId" in p && eventThread != s.threadId) return
                 if (s.running) settleLocally()
@@ -386,6 +389,16 @@ object ChatReducer {
             if (s.pendingTurnId == turnId) settleLocally()
         }
 
+        fun retract(turn: String) {
+            s = s.copy(
+                retracted = s.retracted + turn,
+                messages = messages.withoutTurns(setOf(turn)),
+                splitAt = s.splitAt - turn,
+            )
+            // The events that would end this turn are ignored from here on.
+            if (s.activeTurnId == turn || s.pendingTurnId == turn) settleLocally()
+        }
+
         private fun markRunning(turn: String) {
             s = s.copy(running = true, activeTurnId = turn)
         }
@@ -403,6 +416,20 @@ object ChatReducer {
 
         private fun runningLabel(): ActivityLabel? =
             s.activities.lastOrNull { it.status == "running" }?.let(ActivityLabel::Step)
+    }
+
+    /**
+     * The rows without those of [turns]. A message steered into a turn, and the
+     * reply under it, need not name that turn, so everything after a turn's row
+     * goes too, up to the next message that started a turn of its own.
+     */
+    private fun List<ChatMessage>.withoutTurns(turns: Set<String>): List<ChatMessage> {
+        var dropping = false
+        return filter { m ->
+            val named = turns.any { m.runtimeTurnId == it || m.turnId == it || m.id == "local-$it" || m.id == "system-$it" }
+            dropping = named || (dropping && !(m.role == "user" && m.steered != true))
+            !dropping
+        }
     }
 
     private fun <T> decode(serializer: KSerializer<T>, value: JsonElement): T? = try {

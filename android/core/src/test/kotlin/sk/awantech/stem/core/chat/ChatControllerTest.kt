@@ -1,7 +1,12 @@
 package sk.awantech.stem.core.chat
 
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
@@ -9,6 +14,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.builtins.ListSerializer
@@ -19,14 +25,14 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.After
-import org.junit.Rule
-import org.junit.rules.TemporaryFolder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import sk.awantech.stem.core.SendRecordStore
 import sk.awantech.stem.core.Session
 import sk.awantech.stem.core.attach.AttachedFile
@@ -47,14 +53,14 @@ import sk.awantech.stem.core.send.SendRecord
 import sk.awantech.stem.core.send.SendStatus
 import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.ChatHistory
+import sk.awantech.stem.core.wire.ChatListResult
 import sk.awantech.stem.core.wire.ChatMessage
+import sk.awantech.stem.core.wire.ChatSummary
+import sk.awantech.stem.core.wire.InboxState
 import sk.awantech.stem.core.wire.QueueTaken
 import sk.awantech.stem.core.wire.StartTurnInput
 import sk.awantech.stem.core.wire.StartTurnResult
 import sk.awantech.stem.core.wire.StemJson
-import java.io.IOException
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.atomic.AtomicInteger
 
 /** Records kept in memory, whose writes can be made to fail as a full disk would. */
 private class FlakyRecords(private val inner: MemorySendRecordStore = MemorySendRecordStore()) :
@@ -212,7 +218,7 @@ class ChatControllerTest {
 
     @Test fun chatTakesFormatOfItsFirstSend() = test {
         val chat = ChatController(
-            null, null, session.client, session.connection, session.sends, session.chats, scope,
+            null, null, session.client, session.connection, session.sends, session.chats, scope, session.retract,
         ) { TurnSettings(model = null, effort = null, serviceTier = null, format = "md") }
         chat.open()
         chat.send(NEW, Draft("d1", "hello"))
@@ -277,7 +283,7 @@ class ChatControllerTest {
     @Test fun sendPassesTurnSettings() = test {
         val askedForNewChat = mutableListOf<Boolean>()
         fun controller(threadId: String?) = ChatController(
-            threadId, null, session.client, session.connection, session.sends, session.chats, scope,
+            threadId, null, session.client, session.connection, session.sends, session.chats, scope, session.retract,
         ) {
             askedForNewChat.add(it)
             TurnSettings("model-x", "high", "priority")
@@ -376,7 +382,7 @@ class ChatControllerTest {
     @Test fun componentSendCarriesTurnSettings() = test {
         val askedForNewChat = mutableListOf<Boolean>()
         val chat = ChatController(
-            THREAD, null, session.client, session.connection, session.sends, session.chats, scope,
+            THREAD, null, session.client, session.connection, session.sends, session.chats, scope, session.retract,
         ) {
             askedForNewChat.add(it)
             TurnSettings("model-x", "high", "priority")
@@ -429,7 +435,7 @@ class ChatControllerTest {
             pause = {},
             uploader = FileUploader(session.client, files, session.connection, log) {},
         )
-        val chat = ChatController(THREAD, null, session.client, session.connection, sends, session.chats, scope)
+        val chat = ChatController(THREAD, null, session.client, session.connection, sends, session.chats, scope, session.retract)
         chat.open()
         awaitRpc(Channels.INBOX_SET_READ)
         server.failNextUploads(3)
@@ -787,6 +793,224 @@ class ChatControllerTest {
         delay(800)
         assertEquals(calls, server.rpcs.size)
         assertEquals(snapshots, session.connection.snapshots.value)
+    }
+
+    /** The server lists the call that takes a turn out of a chat, and the session has read that. */
+    private suspend fun retracting() {
+        server.handle(Channels.CHATS_ROLLBACK_TO_TURN) { JsonNull }
+        server.handle(Channels.CHATS_DELETE) { server.chatList() }
+        server.channels = listOf(Channels.CHATS_ROLLBACK_TO_TURN)
+        session.connection.foreground()
+        session.channels.first { Channels.CHATS_ROLLBACK_TO_TURN in it }
+    }
+
+    /** Holds the answer to the interrupt, so that a retraction stays under way until released. */
+    private fun holdInterrupt(): CountDownLatch {
+        val latch = CountDownLatch(1)
+        server.handle(Channels.BACKEND_INTERRUPT_TURN) {
+            latch.await()
+            JsonNull
+        }
+        return latch
+    }
+
+    @Test fun canRetractNeedsChannelAndLocalMessage() = test {
+        server.startMode = StartMode.Hang
+        val chat = opened()
+        chat.send("chat:$THREAD", Draft("d1", "hello"))!!
+        assertFalse(chat.canRetract.value)
+        retracting()
+        chat.canRetract.first { it }
+
+        // A turn started on another device: its message is not on this phone.
+        val other = opened("thread-b")
+        delta("turn-x", "Working", 0, thread = "thread-b")
+        other.busy.first { it }
+        assertFalse(other.canRetract.value)
+    }
+
+    @Test fun retractingMakesBusy() = test {
+        server.startMode = StartMode.Hang
+        retracting()
+        val release = holdInterrupt()
+        val chat = opened()
+        chat.send("chat:$THREAD", Draft("d1", "hello"))!!
+        awaitRpc(Channels.BACKEND_START_TURN)
+        assertTrue(chat.canRetract.value)
+
+        chat.retract("chat:$THREAD", NEW)
+
+        // Before the send has been ended, and after it, while the server is asked.
+        assertTrue(chat.busy.value)
+        assertTrue(chat.retracting.value)
+        assertFalse(chat.canRetract.value)
+        awaitRpc(Channels.BACKEND_INTERRUPT_TURN)
+        assertTrue(chat.busy.value)
+        assertTrue(chat.retracting.value)
+        assertFalse(chat.canRetract.value)
+        val returned = session.chat(THREAD, null)
+        assertTrue(returned.busy.value)
+        assertTrue(returned.retracting.value)
+
+        release.countDown()
+        chat.retracting.first { !it }
+        chat.busy.first { !it }
+    }
+
+    @Test fun retractingNewChatStaysBusyOnceItsSendIsEnded() = test {
+        server.startMode = StartMode.Hang
+        retracting()
+        val release = holdInterrupt()
+        val chat = session.chat(null, null)
+        chat.open()
+        chat.send(NEW, Draft("d1", "hello"))!!
+        awaitRpc(Channels.BACKEND_START_TURN)
+
+        chat.retract(NEW, NEW)
+        awaitRpc(Channels.BACKEND_INTERRUPT_TURN)
+
+        assertTrue(session.sends.sends.value.isEmpty())
+        assertTrue(chat.busy.value)
+        assertTrue(chat.retracting.value)
+        release.countDown()
+        chat.retracting.first { !it }
+    }
+
+    // The second controller is built before the retraction has ended the open send.
+    @Test fun newChatLockMatchesAnOpenSendsTurnId() = test {
+        server.startMode = StartMode.Hang
+        retracting()
+        val chat = session.chat(null, null)
+        chat.open()
+        chat.send(NEW, Draft("d1", "hello"))!!
+        awaitRpc(Channels.BACKEND_START_TURN)
+
+        chat.retract(NEW, NEW)
+        val returned = session.chat(null, null)
+
+        assertTrue(returned.retracting.value)
+        assertTrue(returned.busy.value)
+    }
+
+    @Test fun canRetractWhileSendIsChecked() = test {
+        server.startMode = StartMode.Status(502, "Bad gateway")
+        retracting()
+        val chat = opened()
+        val turn = chat.send("chat:$THREAD", Draft("d1", "hello"))!!
+        session.sends.sends.first { l -> l.any { it.turnId == turn && it is SendStatus.Checking } }
+        assertTrue(chat.canRetract.value)
+    }
+
+    @Test fun retractTargetsTheSameTurnAsStop() = test {
+        server.startMode = StartMode.Hang
+        retracting()
+        val chat = opened()
+        val turn = chat.send("chat:$THREAD", Draft("d1", "hello"))!!
+        awaitRpc(Channels.BACKEND_START_TURN)
+        delta("turn-9", "Working", 0)
+        chat.state.first { it.activeTurnId == "turn-9" }
+
+        chat.retract("chat:$THREAD", NEW)
+
+        awaitRpc(Channels.BACKEND_INTERRUPT_TURN)
+        assertEquals(JsonPrimitive(turn), server.rpcs.single { it.channel == Channels.BACKEND_INTERRUPT_TURN }.args[0])
+    }
+
+    @Test fun retractLooksForANewChatAmongThoseMadeSinceTheSend() = test {
+        var listed = listOf("old")
+        server.handle(Channels.CHATS_LIST) {
+            val chats = listed.map { ChatSummary(it, "Chat", createdAt = 1.0, updatedAt = 1.0) }
+            StemJson.json.encodeToJsonElement(ChatListResult.serializer(), ChatListResult(chats, null, InboxState()))
+        }
+        server.startMode = StartMode.Hang
+        retracting()
+        session.chats.reload()
+        val chat = session.chat(null, null)
+        chat.open()
+        chat.send(NEW, Draft("d1", "hello"))!!
+        awaitRpc(Channels.BACKEND_START_TURN)
+        // The list now names the chat the send made, which the chats listed now would rule out.
+        listed = listOf("old", "thread-1")
+        session.chats.reload()
+
+        val outcome = async(start = CoroutineStart.UNDISPATCHED) { chat.retractOutcomes.first() }
+        chat.retract(NEW, NEW)
+
+        assertTrue(outcome.await() is RetractOutcome.Deleted)
+        assertEquals(JsonPrimitive("thread-1"), server.rpcs.single { it.channel == Channels.CHATS_DELETE }.args[0])
+        assertEquals("hello", drafts.load(NEW)?.text)
+    }
+
+    /** A new chat whose first send is not answered. */
+    private suspend fun unanswered(folderId: String? = null, isPrivate: Boolean = false): ChatController {
+        server.startMode = StartMode.Hang
+        retracting()
+        val chat = session.chat(null, folderId)
+        chat.open()
+        chat.send(NEW, Draft("d1", "hello", isPrivate = isPrivate))!!
+        awaitRpc(Channels.BACKEND_START_TURN)
+        return chat
+    }
+
+    @Test fun retractRequestKeepsAnUnknownListOfTheSendUnknown() = test {
+        val chat = unanswered()
+        records.save(records.all().single().copy(knownThreadIds = null))
+        // Loaded since the send, and naming the chat the send made.
+        session.chats.reload()
+        assertTrue(session.chats.listedByServer)
+
+        assertNull(chat.retractRequest(NEW, NEW)!!.knownThreadIds)
+    }
+
+    @Test fun retractRequestOfAPrivateNewChatIsPrivate() = test {
+        val chat = unanswered(isPrivate = true)
+        assertTrue(chat.retractRequest(NEW, NEW)!!.isPrivate)
+    }
+
+    @Test fun retractRequestOfANewChatNamesItsFolder() = test {
+        val chat = unanswered(folderId = "f1")
+        assertEquals("f1", chat.retractRequest(NEW, NEW)!!.folderId)
+    }
+
+    @Test fun retractRequestNamesTheFolderTheListHasForTheChat() = test {
+        server.handle(Channels.CHATS_LIST) {
+            val chats = listOf(
+                ChatSummary(THREAD, "Chat", folderId = "f2", createdAt = 1.0, updatedAt = 1.0),
+                ChatSummary("thread-b", "Chat", createdAt = 1.0, updatedAt = 1.0),
+            )
+            StemJson.json.encodeToJsonElement(ChatListResult.serializer(), ChatListResult(chats, null, InboxState()))
+        }
+        server.startMode = StartMode.Hang
+        retracting()
+        session.chats.reload()
+        // Opened from folder "f1": the list says where each chat is now, the top level included.
+        for ((thread, folder) in listOf(THREAD to "f2", "thread-b" to null)) {
+            val chat = session.chat(thread, "f1")
+            chat.open()
+            chat.send("chat:$thread", Draft("d-$thread", "hello"))!!
+            assertEquals(folder, chat.retractRequest("chat:$thread", NEW)!!.folderId)
+        }
+    }
+
+    @Test fun retractOutcomesLeavesOutOtherChats() = test {
+        server.startMode = StartMode.Hang
+        retracting()
+        val chat = opened()
+        val other = opened("thread-b")
+        chat.send("chat:$THREAD", Draft("d1", "hello"))!!
+        other.send("chat:thread-b", Draft("d2", "hello"))!!
+        awaitRpc(Channels.BACKEND_START_TURN, 2)
+        val seen = mutableListOf<RetractOutcome>()
+        val collecting = launch(start = CoroutineStart.UNDISPATCHED) { chat.retractOutcomes.collect { seen.add(it) } }
+
+        val others = async(start = CoroutineStart.UNDISPATCHED) { other.retractOutcomes.first() }
+        other.retract("chat:thread-b", NEW)
+        assertEquals("thread-b", others.await().key)
+        chat.retract("chat:$THREAD", NEW)
+        while (seen.none { it.key == THREAD }) delay(5)
+
+        assertEquals(listOf(THREAD), seen.map { it.key })
+        collecting.cancel()
     }
 
     private companion object {

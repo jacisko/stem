@@ -55,7 +55,8 @@ private val PREVIEW_SIZE = 48.dp
 /**
  * The attachments of [field]'s draft, each with its ×, then what there is to
  * tell about them. A PDF chip's menu asks for [onPages] or [onPdf]; [preview]
- * gives the copy an image chip shows, or null for an icon.
+ * gives the copy an image chip shows, or null for an icon. Without [enabled] the attachments
+ * cannot be changed.
  */
 @Composable
 internal fun AttachmentChips(
@@ -63,6 +64,7 @@ internal fun AttachmentChips(
     onPages: (AttachedFile) -> Unit,
     onPdf: (AttachedFile) -> Unit,
     preview: (AttachedFile) -> File? = { null },
+    enabled: Boolean = true,
 ) {
     val files = field.draft.files
     val note = field.note
@@ -76,7 +78,7 @@ internal fun AttachmentChips(
             ) {
                 files.forEach { file ->
                     key(file.id) {
-                        Chip(file, onRemove = { field.remove(file.id) }, onPages, onPdf, preview)
+                        Chip(file, enabled, onRemove = { field.remove(file.id) }, onPages, onPdf, preview)
                     }
                 }
                 if (field.importing > 0) {
@@ -101,6 +103,7 @@ internal fun AttachmentChips(
 @Composable
 private fun Chip(
     file: AttachedFile,
+    enabled: Boolean,
     onRemove: () -> Unit,
     onPages: (AttachedFile) -> Unit,
     onPdf: (AttachedFile) -> Unit,
@@ -108,20 +111,20 @@ private fun Chip(
 ) {
     Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainer) {
         Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (file.mime == PDF_MIME) PdfLabel(file, onPages, onPdf) else Preview(file, preview)
-            RoundIconButton(R.drawable.ic_x, stringResource(R.string.remove_attachment, file.name), onClick = onRemove)
+            if (file.mime == PDF_MIME) PdfLabel(file, enabled, onPages, onPdf) else Preview(file, preview)
+            RoundIconButton(R.drawable.ic_x, stringResource(R.string.remove_attachment, file.name), onClick = onRemove, enabled = enabled)
         }
     }
 }
 
 /** The PDF's name, and a menu to send it as page images or as itself. */
 @Composable
-private fun PdfLabel(file: AttachedFile, onPages: (AttachedFile) -> Unit, onPdf: (AttachedFile) -> Unit) {
+private fun PdfLabel(file: AttachedFile, enabled: Boolean, onPages: (AttachedFile) -> Unit, onPdf: (AttachedFile) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val pages = file.pages
     Box {
         Row(
-            Modifier.clickable { menu = true }.padding(horizontal = 8.dp, vertical = 12.dp),
+            Modifier.clickable(enabled = enabled) { menu = true }.padding(horizontal = 8.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

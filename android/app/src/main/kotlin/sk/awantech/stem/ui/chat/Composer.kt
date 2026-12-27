@@ -90,6 +90,8 @@ import java.io.File
  * through it instead of sending it.
  * With [learns] and [onLearn], `/learn` in a started chat calls [onLearn] with its
  * focus instead of sending the text.
+ * With [canRetract], holding Stop offers [onStopAndEdit]. While [retracting], Stop is off and the
+ * draft cannot be changed, so that nothing is typed over the message on its way back.
  */
 @Composable
 internal fun Composer(
@@ -114,6 +116,9 @@ internal fun Composer(
     notes: NoteSaves? = null,
     learns: DraftCalls<LearnResult>? = null,
     onLearn: (suspend (String?) -> LearnResult)? = null,
+    canRetract: Boolean = false,
+    retracting: Boolean = false,
+    onStopAndEdit: () -> Unit = {},
 ) {
     var flash by remember { mutableStateOf<Flash?>(null) }
     LaunchedEffect(flash) {
@@ -202,7 +207,7 @@ internal fun Composer(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        if (!noteMode) {
+        if (!noteMode && !retracting) {
             val suggested = slashSuggestions(field.draft.text).filter { it != SlashCommand.Note || notes != null }
             SlashSuggestions(suggested) {
                 when (it) {
@@ -220,6 +225,7 @@ internal fun Composer(
             onPages = onPages,
             onPdf = { flash = if (field.setPages(it.id, null)) null else Flash.Error(R.string.draft_not_saved) },
             preview = preview,
+            enabled = !retracting,
         )
         if (noteMode) NoteChip { noteMode = false }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -240,9 +246,11 @@ internal fun Composer(
                 } else {
                     null
                 },
+                enabled = !retracting,
             )
             OutlinedTextField(
                 value = value.copy(text = field.draft.text),
+                readOnly = retracting,
                 onValueChange = {
                     val changed = it.text != field.draft.text
                     // Typing or pasting a note prefix switches to note mode and drops the prefix.
@@ -296,6 +304,7 @@ internal fun Composer(
                 hasText = field.draft.text.isNotBlank(),
                 hasFiles = field.draft.files.isNotEmpty(),
                 hasThread = hasThread,
+                retracting = retracting,
             )
             // A draft over the limits is told about by the chips.
             val ready = canSend(inputs) && fits(field.draft.files) && field.importing == 0
@@ -330,12 +339,7 @@ internal fun Composer(
             val area = sendArea(inputs)
             when (area) {
                 SendArea.Stop, SendArea.StopAndQueue -> {
-                    RoundIconButton(
-                        R.drawable.ic_square,
-                        stringResource(R.string.stop),
-                        onClick = onStop,
-                        filled = MaterialTheme.colorScheme.error,
-                    )
+                    StopButton(canRetract = canRetract && !retracting, enabled = !retracting, onStop, onStopAndEdit)
                     if (area == SendArea.StopAndQueue) {
                         QueueSendButton(
                             sending = inputs.sending,
@@ -371,6 +375,39 @@ internal fun Composer(
             }
         }
         controls()
+    }
+}
+
+/** Stop: a tap stops the reply, and with [canRetract] holding it offers to edit the message too. */
+@Composable
+private fun StopButton(canRetract: Boolean, enabled: Boolean, onStop: () -> Unit, onStopAndEdit: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    // An offer that was withdrawn must not open by itself when it comes back.
+    if (!canRetract) menu = false
+    val stopAndEdit = stringResource(R.string.stop_and_edit)
+    Box {
+        RoundIconButton(
+            R.drawable.ic_square,
+            stringResource(R.string.stop),
+            onClick = onStop,
+            modifier = Modifier.semantics {
+                if (canRetract) customActions = listOf(CustomAccessibilityAction(stopAndEdit) { onStopAndEdit(); true })
+            },
+            filled = MaterialTheme.colorScheme.error,
+            enabled = enabled,
+            onLongClick = if (canRetract) ({ menu = true }) else null,
+            onLongClickLabel = stopAndEdit.takeIf { canRetract },
+        )
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text(stopAndEdit) },
+                leadingIcon = { MenuIcon(R.drawable.ic_square_pen) },
+                onClick = {
+                    menu = false
+                    onStopAndEdit()
+                },
+            )
+        }
     }
 }
 

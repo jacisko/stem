@@ -245,11 +245,16 @@ class SendManager(
     fun pendingBytes(turnId: String): Long =
         record(turnId)?.let { bytesToUpload(it.entries, it.uploads, clock.nowMs()) } ?: 0
 
+    /** The send of [turnId] as it is stored, or null once it has settled. */
+    internal fun openRecord(turnId: String): SendRecord? = record(turnId)
+
     /** Puts the text back into the field, unless the send keeps nothing there. */
     fun edit(turnId: String) {
+        val record = record(turnId)
+        // The send is ended only once its text is stored: a refused write leaves it under way.
+        if (record?.restoreOnRefuse == true) drafts.restore(record)
         jobs.remove(turnId)?.cancel()
-        val record = record(turnId) ?: return
-        if (record.restoreOnRefuse) drafts.restore(record)
+        if (record == null) return
         records.delete(turnId)
         afterSettle()
         unpublish(turnId)

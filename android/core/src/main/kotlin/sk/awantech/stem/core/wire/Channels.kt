@@ -7,6 +7,7 @@ object Channels {
     const val CHATS_HISTORY = "chats:history"
     const val CHATS_OPEN = "chats:open"
     const val CHATS_DELETE = "chats:delete"
+    const val CHATS_ROLLBACK_TO_TURN = "chats:rollbackToTurn"
     const val CHATS_SET_FOLDER = "chats:setFolder"
     const val CHATS_SET_FORMAT = "chats:setFormat"
     const val CHATS_QUEUE_LIST = "chats:queueList"

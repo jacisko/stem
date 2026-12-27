@@ -69,6 +69,8 @@ data class ChatHistory(
     val threadId: String,
     val title: String,
     val messages: List<ChatMessage>,
+    /** False when the server could read the transcript only partially. */
+    val complete: Boolean? = null,
 )
 
 @Serializable

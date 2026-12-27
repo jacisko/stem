@@ -445,6 +445,33 @@ class DraftFieldTest {
         assertNull(field.note)
     }
 
+    @Test fun aRetiredFieldLeavesTheStoreAlone() {
+        val field = field()
+        field.edit("mine")
+        store.delete("chat:t1", field.draft.id)
+        store.save(NEW_CHAT_DRAFT, Draft("back", "mine", restoredFromTurnId = "turn1"))
+        field.retire()
+        field.adoptRestored(setOf("turn1"))
+        field.edit("late")
+        field.moveTo("chat:t2")
+        assertFalse(field.send { error("must not send") })
+        assertNull(store.load("chat:t1"))
+        assertNull(store.load("chat:t2"))
+        assertEquals(Draft("back", "mine", restoredFromTurnId = "turn1"), store.load(NEW_CHAT_DRAFT))
+    }
+
+    @Test fun aRetiredFieldDoesNotStoreAMessageThatCouldNotBeQueued() = runBlocking {
+        val field = field()
+        field.edit("mine")
+        assertFalse(
+            field.sendAsync {
+                field.retire()
+                false
+            },
+        )
+        assertNull(store.load("chat:t1"))
+    }
+
     @Test fun appendAfterAddsBlankLine() {
         val field = field()
         field.edit("d\n")

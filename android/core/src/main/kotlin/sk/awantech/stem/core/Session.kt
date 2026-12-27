@@ -28,6 +28,7 @@ import sk.awantech.stem.core.attach.uploadFiles
 import sk.awantech.stem.core.chat.ApprovalStore
 import sk.awantech.stem.core.chat.ChatController
 import sk.awantech.stem.core.chat.ChatListStore
+import sk.awantech.stem.core.chat.ChatRetract
 import sk.awantech.stem.core.chat.LearnResult
 import sk.awantech.stem.core.compose.ComposerSettings
 import sk.awantech.stem.core.compose.DraftCalls
@@ -139,6 +140,9 @@ class Session(
         _draftReturns.tryEmit(Unit)
     }
 
+    /** Stop and edit; it outlives the screen that asked for it. */
+    val retract = ChatRetract(client, sends, chats, drafts, log, own, ::draftReturned)
+
     val notes = NoteSaves(own, drafts, attachments, ::addNote)
 
     /** `/learn` calls under way. The draft is used up whatever the answer. */
@@ -172,7 +176,7 @@ class Session(
     }
 
     fun chat(threadId: String?, folderId: String?): ChatController = ChatController(
-        threadId, folderId, client, connection, sends, chats, own,
+        threadId, folderId, client, connection, sends, chats, own, retract,
         channels = channels,
         uploader = uploader,
         files = attachments,

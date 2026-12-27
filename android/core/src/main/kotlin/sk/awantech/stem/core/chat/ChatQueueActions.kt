@@ -27,7 +27,7 @@ import java.util.UUID
  * there for the next turn, or are steered into the running one. Holds no
  * state; every change to the queue rows and every error goes through [dispatch].
  */
-internal class ChatQueueActions(
+class ChatQueueActions internal constructor(
     private val client: StemClient,
     private val dispatch: (ChatInput) -> Unit,
     private val threadId: () -> String?,
