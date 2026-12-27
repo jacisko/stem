@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.CompletableDeferred
@@ -66,6 +68,9 @@ class ComposerQueueTest {
         busy: Boolean = true,
         canQueue: Boolean = true,
         onStop: () -> Unit = {},
+        canRetract: Boolean = false,
+        retracting: Boolean = false,
+        onStopAndEdit: () -> Unit = {},
     ) {
         rule.setContent {
             Composer(
@@ -84,6 +89,9 @@ class ComposerQueueTest {
                     enqueueAnswer
                 },
                 onDraftReturned = { returned++ },
+                canRetract = canRetract,
+                retracting = retracting,
+                onStopAndEdit = onStopAndEdit,
             )
         }
     }
@@ -198,6 +206,57 @@ class ComposerQueueTest {
             reload.tryEmit(Unit)
         }
         rule.onNodeWithText("taken").assertIsDisplayed()
+    }
+
+    private fun holdStop() = rule.onNodeWithContentDescription("Stop").performTouchInput { longClick() }
+
+    private fun stopActions() = rule.onNodeWithContentDescription("Stop")
+        .fetchSemanticsNode().config.getOrElse(SemanticsActions.CustomActions) { emptyList() }
+
+    @Test fun holdingStopShowsStopAndEdit() {
+        var stops = 0
+        var edits = 0
+        show(field(), onStop = { stops++ }, canRetract = true, onStopAndEdit = { edits++ })
+        holdStop()
+        rule.onNodeWithText("Stop and edit message").assertIsDisplayed().performClick()
+        rule.onNodeWithText("Stop and edit message").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(1, edits)
+            assertEquals(0, stops)
+        }
+    }
+
+    @Test fun stopAndEditHiddenWithoutCanRetract() {
+        show(field(), canRetract = false)
+        holdStop()
+        rule.onNodeWithText("Stop and edit message").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(emptyList<String>(), stopActions().map { it.label }) }
+    }
+
+    @Test fun stopAndEditIsATalkBackAction() {
+        var edits = 0
+        show(field(), canRetract = true, onStopAndEdit = { edits++ })
+        rule.runOnIdle {
+            val action = stopActions().single()
+            assertEquals("Stop and edit message", action.label)
+            action.action()
+        }
+        rule.runOnIdle { assertEquals(1, edits) }
+    }
+
+    @Test fun retractingTurnsButtonsOff() {
+        val field = field(text = "later", files = listOf(PHOTO))
+        show(field, retracting = true)
+        rule.onNodeWithContentDescription("Stop").assertIsDisplayed().assertIsNotEnabled()
+        // Neither way of sending is offered while the message is being pulled back.
+        rule.onNodeWithContentDescription("Send").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Queue message").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Attach").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Remove p0.jpg").assertIsNotEnabled()
+        // A read-only field may offer no way to set its text at all.
+        val typing = rule.onNodeWithText("later").fetchSemanticsNode().config.getOrNull(SemanticsActions.SetText)
+        rule.runOnUiThread { typing?.action?.invoke(AnnotatedString("typed")) }
+        rule.runOnIdle { assertEquals("later", field.draft.text) }
     }
 
     private fun holdQueueButton() =

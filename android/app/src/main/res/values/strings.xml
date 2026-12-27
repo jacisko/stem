@@ -24,6 +24,9 @@
     <string name="error_steer_refused">Couldn\'t steer it into this reply, so it stays queued and goes out when the reply ends.</string>
     <string name="error_queued_already_sent">That message already went out, so it wasn\'t changed.</string>
     <string name="error_queued_files_not_returned">Queued attachments can\'t come back into the composer; attach them again.</string>
+    <string name="error_folder_not_found">The new folder didn\'t show up. Try again.</string>
+    <string name="error_image_too_large">This picture is too large to show.</string>
+    <string name="error_not_an_image">This isn\'t a picture the app can show.</string>
     <string name="pair_action">Pair</string>
 
     <string name="unpaired_title">This phone was unpaired</string>
@@ -62,7 +65,7 @@
     <string name="archive">Archive</string>
     <string name="unarchive">Unarchive</string>
     <string name="delete">Delete</string>
-    <string name="delete_chat_title">Delete “%1$s”?</string>
+    <string name="delete_title">Delete “%1$s”?</string>
     <string name="delete_chat_message">The chat is removed from your Stem.</string>
     <string name="private_chat">Private</string>
     <string name="private_chat_switch">Private chat</string>
@@ -70,6 +73,21 @@
     <string name="new_private_chat_title">New private chat</string>
     <string name="yesterday">Yesterday</string>
     <string name="folder_deleted">Folder deleted</string>
+    <string name="new_folder">New folder</string>
+    <string name="new_folder_in">New folder in %1$s</string>
+    <string name="new_folder_inside">New folder inside</string>
+    <string name="new_folder_more">New folder…</string>
+    <string name="rename">Rename</string>
+    <string name="rename_folder">Rename folder</string>
+    <string name="delete_folder">Delete folder</string>
+    <string name="delete_folder_message">Its chats and folders move up a level. No chat is deleted.</string>
+    <string name="folder_name">Name</string>
+    <string name="create">Create</string>
+    <string name="create_and_move">Create and move</string>
+    <string name="move_to_folder">Move to folder…</string>
+    <string name="move_to">Move to</string>
+    <string name="top_level">Top level</string>
+    <string name="current_folder">Current folder</string>
     <string name="no_chats">No chats</string>
     <string name="no_chats_in_folder">No chats in this folder</string>
     <string name="no_results">No results</string>
@@ -127,6 +145,7 @@
     <string name="persona_stem">Stem</string>
     <string name="send">Send</string>
     <string name="stop">Stop</string>
+    <string name="stop_and_edit">Stop and edit message</string>
     <string name="slash_note_hint">Save a note to memory</string>
     <string name="slash_learn_hint">Save a skill from the last turn</string>
     <string name="note_to_memory">Note to memory</string>
@@ -151,6 +170,13 @@
     <string name="copied">Copied</string>
     <string name="code_label">code</string>
     <string name="image_label">Image</string>
+    <string name="save_to_photos">Save to Photos</string>
+    <string name="share_picture">Share</string>
+    <string name="open_in_browser">Open in Browser</string>
+    <string name="image_not_available">Image not available</string>
+    <string name="picture_saved">Saved to Photos</string>
+    <string name="picture_not_saved">Couldn\'t save the picture</string>
+    <string name="retry">Retry</string>
     <string name="generated_image">Image: %1$s</string>
     <string name="sent_while_working">Sent while working</string>
     <string name="not_sent">Not sent</string>

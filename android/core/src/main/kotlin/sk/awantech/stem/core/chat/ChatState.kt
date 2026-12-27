@@ -37,6 +37,8 @@ data class ChatState(
     val queueSentTurn: Map<String, String> = emptyMap(),
     /** The newest history load applied; older answers that arrive later are dropped. */
     val appliedHistory: Long = 0,
+    /** Turns pulled back off the server: whatever still arrives for them is ignored. */
+    val retracted: Set<String> = emptySet(),
 )
 
 /** What a running turn is busy with right now. */
@@ -79,6 +81,9 @@ sealed interface ChatInput {
 
     /** The send of [turnId] did not go through: its bubble goes away. */
     data class SendRemoved(val turnId: String) : ChatInput
+
+    /** The server took turn [runtimeTurnId] out of the chat: its rows go too. */
+    data class TurnRetracted(val runtimeTurnId: String) : ChatInput
 }
 
 /** Work the reducer asks its owner to do. */

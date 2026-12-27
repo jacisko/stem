@@ -69,6 +69,8 @@ data class ChatHistory(
     val threadId: String,
     val title: String,
     val messages: List<ChatMessage>,
+    /** False when the server could read the transcript only partially. */
+    val complete: Boolean? = null,
 )
 
 @Serializable
@@ -92,6 +94,10 @@ data class GeneratedImageRef(
     val height: Double? = null,
     val prompt: String? = null,
 )
+
+/** The answer to `chats:image`. */
+@Serializable
+data class ImageData(val dataUrl: String, val mime: String)
 
 @Serializable
 data class SourceRef(

@@ -16,6 +16,7 @@ import sk.awantech.stem.core.send.SendRecord
 import sk.awantech.stem.core.wire.ChatListResult
 import sk.awantech.stem.core.wire.Credentials
 import java.io.File
+import java.io.IOException
 
 class MemoryCredentialStore : CredentialStore {
     private var stored: Credentials? = null
@@ -69,7 +70,11 @@ class MemoryDraftStore : DraftStore {
 
     override fun all(): List<Draft> = drafts.values.toList()
 
+    /** Makes [save] fail as a full phone does. */
+    var refuseSaves = false
+
     override fun save(key: String, draft: Draft) {
+        if (refuseSaves) throw IOException("full")
         drafts[key] = draft
     }
 

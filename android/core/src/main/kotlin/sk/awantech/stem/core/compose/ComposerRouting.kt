@@ -12,10 +12,12 @@ data class ComposerInputs(
     val hasText: Boolean,
     val hasFiles: Boolean,
     val hasThread: Boolean,
+    /** A retract of the chat's last turn is under way; nothing can be sent until it ends. */
+    val retracting: Boolean = false,
 )
 
 fun canSend(i: ComposerInputs): Boolean =
-    !i.sending && (i.hasText || i.hasFiles) && (!i.busy || i.noteMode || i.canQueue)
+    !i.retracting && !i.sending && (i.hasText || i.hasFiles) && (!i.busy || i.noteMode || i.canQueue)
 
 /** A reply is running, and Send queues behind it. */
 fun queueing(i: ComposerInputs): Boolean = i.busy && !i.noteMode && i.canQueue
@@ -27,6 +29,7 @@ fun steerOffered(i: ComposerInputs): Boolean = queueing(i) && !i.hasFiles
 enum class SendArea { Send, SaveNote, Stop, StopAndQueue }
 
 fun sendArea(i: ComposerInputs): SendArea = when {
+    i.retracting -> SendArea.Stop
     i.noteMode -> SendArea.SaveNote
     !i.busy -> SendArea.Send
     // The queue button stays while its own call runs, to show the progress.

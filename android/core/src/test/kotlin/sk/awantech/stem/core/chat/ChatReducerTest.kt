@@ -10,6 +10,7 @@ import sk.awantech.stem.core.wire.TurnNotice
 import sk.awantech.stem.core.net.Problem
 import sk.awantech.stem.core.net.StreamEvent
 import sk.awantech.stem.core.wire.ActivityItem
+import sk.awantech.stem.core.wire.ChatHistory
 import sk.awantech.stem.core.wire.ChatMessage
 import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.LiveTurnInfo
@@ -81,6 +82,137 @@ class ChatReducerTest {
         val s = queued.after(ChatInput.Failed(Problem.SteerRefused))
         assertEquals(Problem.SteerRefused, s.error)
         assertEquals(queued.queue, s.queue)
+    }
+
+    private val earlier = listOf(
+        ChatMessage(id = "u0", role = "user", content = "before", turnId = "entry-0", runtimeTurnId = "r0"),
+        ChatMessage(id = "assistant-r0", role = "assistant", content = "answer", turnId = "r0"),
+    )
+
+    private val pulled = listOf(
+        ChatMessage(id = "entry-1", role = "user", content = "ask", turnId = "entry-1", runtimeTurnId = "r1"),
+        ChatMessage(id = "assistant-r1", role = "assistant", content = "reply", turnId = "r1"),
+        ChatMessage(id = "local-r1", role = "user", content = "ask", optimistic = true),
+        ChatMessage(id = "system-r1", role = "system", content = "", notice = TurnNotice.Interrupted),
+    )
+
+    private val beforeRetract = open.copy(messages = earlier + pulled)
+
+    @Test
+    fun turnRetractedRemovesItsRows() {
+        val s = beforeRetract.after(ChatInput.TurnRetracted("r1"))
+        assertEquals(earlier, s.messages)
+        assertEquals(setOf("r1"), s.retracted)
+    }
+
+    @Test
+    fun turnRetractedSettlesItsRunningTurn() {
+        val running = beforeRetract.copy(running = true, activeTurnId = "r1", activityLabel = ActivityLabel.Thinking)
+        val s = running.after(ChatInput.TurnRetracted("r1"))
+        assertFalse(s.running)
+        assertNull(s.activeTurnId)
+        assertNull(s.activityLabel)
+    }
+
+    @Test
+    fun turnRetractedLeavesAnotherRunningTurn() {
+        val running = beforeRetract.copy(running = true, activeTurnId = "r2")
+        val s = running.after(ChatInput.TurnRetracted("r1"))
+        assertTrue(s.running)
+        assertEquals("r2", s.activeTurnId)
+    }
+
+    @Test
+    fun turnRetractedRemovesSteeredRow() {
+        val steered = beforeRetract.copy(running = true, activeTurnId = "r1")
+            .after(backend("turn/steered", """{"threadId":"t1","turnId":"r1","steerId":"s1","text":"also this"}"""))
+        assertTrue(steered.messages.any { it.id == "steer-s1" })
+        assertEquals(earlier, steered.after(ChatInput.TurnRetracted("r1")).messages)
+    }
+
+    /** As the server saves them: rows from a steered message on name only its entry. */
+    private val steeredInHistory = listOf(
+        ChatMessage(id = "user-1", role = "user", content = "ask", turnId = "entry-1", runtimeTurnId = "r1"),
+        ChatMessage(id = "user-2", role = "user", content = "also this", turnId = "entry-2", steered = true),
+        ChatMessage(id = "reply-2", role = "assistant", content = "both done", turnId = "entry-2"),
+    )
+
+    @Test
+    fun turnRetractedRemovesSteeredRowsFromHistory() {
+        val s = open.copy(messages = earlier + steeredInHistory).after(ChatInput.TurnRetracted("r1"))
+        assertEquals(earlier, s.messages)
+    }
+
+    @Test
+    fun historySteeredRowsForRetractedTurnAreIgnored() {
+        val s = open.copy(messages = earlier).after(
+            ChatInput.TurnRetracted("r1"),
+            ChatInput.HistoryLoaded(1, ChatHistory("t1", "t", earlier + steeredInHistory)),
+        )
+        assertEquals(earlier.map { it.id }, s.messages.map { it.id })
+    }
+
+    @Test
+    fun turnRetractedKeepsLaterTurn() {
+        val later = listOf(
+            ChatMessage(id = "user-3", role = "user", content = "next", turnId = "entry-3", runtimeTurnId = "r3"),
+            ChatMessage(id = "reply-3", role = "assistant", content = "ok", turnId = "entry-3", runtimeTurnId = "r3"),
+        )
+        val s = open.copy(messages = earlier + steeredInHistory + later).after(ChatInput.TurnRetracted("r1"))
+        assertEquals(earlier + later, s.messages)
+    }
+
+    @Test
+    fun eventsForRetractedTurnAreIgnored() {
+        val s = beforeRetract.after(ChatInput.TurnRetracted("r1"))
+        for (late in listOf(
+            delta("more", turn = "r1"),
+            backend("turn/aborted", """{"threadId":"t1","turnId":"r1"}"""),
+        )) {
+            val (next, effects) = s.feed(late)
+            assertEquals(s, next)
+            assertTrue(effects.isEmpty())
+        }
+    }
+
+    @Test
+    fun snapshotDoesNotReviveRetractedTurn() {
+        val s = beforeRetract.after(
+            ChatInput.TurnRetracted("r1"),
+            ChatInput.Event(StreamEvent.Snapshot(listOf(LiveTurnInfo(threadId = "t1", turnId = "r1")), emptyList())),
+        )
+        assertFalse(s.running)
+        assertNull(s.activeTurnId)
+    }
+
+    @Test
+    fun queuePushForRetractedTurnAddsNoBubble() {
+        val s = beforeRetract.after(
+            ChatInput.TurnRetracted("r1"),
+            ChatInput.Event(
+                StreamEvent.Push(
+                    Channels.CHATS_QUEUE_CHANGED,
+                    json("""{"threadId":"t1","items":[],"sent":{"turnId":"r1","ids":["q1"],"text":"ask"}}"""),
+                ),
+            ),
+        )
+        assertEquals(earlier, s.messages)
+    }
+
+    @Test
+    fun startAnswerForRetractedTurnIsIgnored() {
+        val s = beforeRetract.after(ChatInput.TurnRetracted("r1")).copy(running = true, activeTurnId = "r2")
+        val next = s.after(ChatInput.SendAccepted("r1", StartTurnResult(threadId = "t1", canceled = true)))
+        assertEquals(s, next)
+    }
+
+    @Test
+    fun historyRowsForRetractedTurnAreIgnored() {
+        val s = beforeRetract.after(
+            ChatInput.TurnRetracted("r1"),
+            ChatInput.HistoryLoaded(1, ChatHistory("t1", "t", earlier + pulled)),
+        )
+        assertEquals(earlier.map { it.id }, s.messages.map { it.id })
     }
 
     @Test

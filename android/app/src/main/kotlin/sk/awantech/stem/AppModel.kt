@@ -35,6 +35,7 @@ import sk.awantech.stem.storage.FileFormDrafts
 import sk.awantech.stem.storage.FileSendRecordStore
 import sk.awantech.stem.storage.KeystoreCredentialStore
 import sk.awantech.stem.ui.Route
+import sk.awantech.stem.ui.chat.SHARED_PICTURES
 import java.io.File
 import java.io.IOException
 
@@ -91,6 +92,8 @@ class AppModel(app: Application) {
         importer = Importer(app, attachments)
         val composerPrefs = FileComposerPrefs(File(app.filesDir, "composer.json"), log)
         formDrafts = FileFormDrafts(File(app.filesDir, "form-drafts.json"), log)
+        // Copies made for sharing have served their purpose once the app starts again.
+        val sharedPictures = File(app.cacheDir, SHARED_PICTURES).apply { deleteRecursively() }
         val clock = DeviceClock()
         pairing = Pairing(
             credentials = KeystoreCredentialStore(app, log),
@@ -99,6 +102,7 @@ class AppModel(app: Application) {
             cache = cache,
             attachments = attachments,
             cameraShot = importer.cameraShot,
+            sharedPictures = sharedPictures,
             composerPrefs = composerPrefs,
             formDrafts = formDrafts,
             scope = scope,

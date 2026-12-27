@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import sk.awantech.stem.core.ChatListCache
 import sk.awantech.stem.core.net.Connection
+import sk.awantech.stem.core.net.Problem
 import sk.awantech.stem.core.net.StemClient
 import sk.awantech.stem.core.net.StemFailure
 import sk.awantech.stem.core.net.StreamEvent
@@ -22,6 +23,16 @@ import sk.awantech.stem.core.wire.ChatSummary
 import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.InboxState
 import sk.awantech.stem.core.wire.str
+
+sealed interface FolderResult {
+    data class Created(val id: String) : FolderResult
+
+    data class Failed(val problem: Problem) : FolderResult
+}
+
+/** The folders right in [parentId] (null is the top level), in their order. */
+fun List<ChatFolder>.childrenOf(parentId: String?): List<ChatFolder> =
+    filter { it.parentId == parentId }.sortedBy { it.order }
 
 /**
  * The chats, their folders and what is read or archived.
@@ -57,6 +68,10 @@ class ChatListStore(
 
     private var debounce: Job? = null
 
+    /** Requests are numbered as they are sent, so a list read can tell it is older than a change. */
+    private var sentRequests = 0
+    private var lastChangeSent = 0
+
     init {
         // The last list this pairing saw, so a cold start shows chats at once.
         cache.load(deviceId)?.let {
@@ -87,7 +102,7 @@ class ChatListStore(
 
     /** On failure the list on screen stays. */
     suspend fun reload() {
-        fetch(Channels.CHATS_LIST, emptyList())
+        fetch(Channels.CHATS_LIST, emptyList(), change = false)
         _loaded.value = true
     }
 
@@ -97,8 +112,7 @@ class ChatListStore(
         _inbox.value = result.inbox
     }
 
-    fun childFolders(parentId: String?): List<ChatFolder> =
-        folders.value.filter { it.parentId == parentId }.sortedBy { it.order }
+    fun childFolders(parentId: String?): List<ChatFolder> = folders.value.childrenOf(parentId)
 
     /** The folder and every folder under it. */
     fun subtree(folderId: String): Set<String> {
@@ -131,34 +145,93 @@ class ChatListStore(
         Inbox.placement(c.threadId, c.updatedAt, inbox.value, System.currentTimeMillis().toDouble()) !=
             Inbox.Placement.Inbox
 
-    suspend fun setRead(ids: List<String>, read: Boolean) {
-        fetch(Channels.INBOX_SET_READ, listOf(array(ids), JsonPrimitive(read)))
-    }
+    /** Returns what went wrong, or null. */
+    suspend fun setRead(ids: List<String>, read: Boolean): Problem? =
+        fetch(Channels.INBOX_SET_READ, listOf(array(ids), JsonPrimitive(read)), change = true)
 
-    suspend fun setArchived(ids: List<String>, archived: Boolean) {
-        fetch(Channels.INBOX_SET_ARCHIVED, listOf(array(ids), JsonPrimitive(archived)))
-    }
+    /** Returns what went wrong, or null. */
+    suspend fun setArchived(ids: List<String>, archived: Boolean): Problem? =
+        fetch(Channels.INBOX_SET_ARCHIVED, listOf(array(ids), JsonPrimitive(archived)), change = true)
 
-    suspend fun delete(threadId: String) {
+    /** Returns what went wrong, or null. */
+    suspend fun delete(threadId: String): Problem? {
         _chats.value = chats.value.filterNot { it.threadId == threadId }
-        try {
+        lastChangeSent = ++sentRequests
+        val problem = try {
             client.run(Channels.CHATS_DELETE, listOf(JsonPrimitive(threadId)))
-        } catch (_: StemFailure) {
-            // The reload brings back a chat the server still has.
+            null
+        } catch (e: StemFailure) {
+            e.problem
         }
+        // Also brings back a chat the server still has.
         reload()
+        return problem
     }
 
-    /** Calls a channel that answers with the whole list, and takes that list over. */
-    private suspend fun fetch(channel: String, args: List<JsonElement>) {
+    /** A blank [name] sends nothing. */
+    suspend fun createFolder(name: String, parentId: String?): FolderResult {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return FolderResult.Failed(Problem.FolderNotFound)
+        val before = folders.value.map { it.id }.toSet()
+        val args = listOf(JsonPrimitive(trimmed), JsonPrimitive(parentId))
+        fetch(Channels.FOLDERS_CREATE, args, change = true)?.let { return FolderResult.Failed(it) }
+        // The answer is the whole list, so the new folder is told apart from those there before.
+        val created = folders.value.firstOrNull {
+            it.id !in before && it.name.trim() == trimmed && it.parentId == parentId
+        }
+        return created?.let { FolderResult.Created(it.id) } ?: FolderResult.Failed(Problem.FolderNotFound)
+    }
+
+    /** Returns what went wrong, or null. A blank [name] sends nothing. */
+    suspend fun renameFolder(id: String, name: String): Problem? {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return null
+        return fetch(Channels.FOLDERS_RENAME, listOf(JsonPrimitive(id), JsonPrimitive(trimmed)), change = true)
+    }
+
+    /** Its chats and folders move up a level. Returns what went wrong, or null. */
+    suspend fun deleteFolder(id: String): Problem? =
+        fetch(Channels.FOLDERS_DELETE, listOf(JsonPrimitive(id)), change = true)
+
+    /** A null [folderId] is the top level. Returns what went wrong, or null. */
+    suspend fun setFolder(threadId: String, folderId: String?): Problem? {
+        if (chats.value.any { it.threadId == threadId && it.folderId == folderId }) return null
+        val args = listOf(JsonPrimitive(threadId), JsonPrimitive(folderId))
+        return fetch(Channels.CHATS_SET_FOLDER, args, change = true)
+    }
+
+    /**
+     * Creates a top-level folder and moves the chat into it. [onCreated] runs once the folder
+     * exists, before the move. Returns what went wrong, or null.
+     */
+    suspend fun createFolderAndMove(threadId: String, name: String, onCreated: () -> Unit = {}): Problem? =
+        when (val created = createFolder(name, parentId = null)) {
+            is FolderResult.Created -> {
+                onCreated()
+                setFolder(threadId, created.id)
+            }
+            is FolderResult.Failed -> created.problem
+        }
+
+    /**
+     * Calls a channel that answers with the whole list, and takes that list over. The answer to
+     * a [change] is always taken; a plain read is dropped if a change was sent after it, because
+     * it may show the state from before.
+     */
+    private suspend fun fetch(channel: String, args: List<JsonElement>, change: Boolean): Problem? {
+        val number = ++sentRequests
+        if (change) lastChangeSent = number
         val result = try {
             client.call(channel, args, ChatListResult.serializer())
-        } catch (_: StemFailure) {
-            return
+        } catch (e: StemFailure) {
+            return e.problem
         }
-        apply(result)
-        listedByServer = true
-        cache.save(deviceId, result)
+        if (change || number > lastChangeSent) {
+            apply(result)
+            listedByServer = true
+            cache.save(deviceId, result)
+        }
+        return null
     }
 
     private fun array(ids: List<String>) = JsonArray(ids.map { JsonPrimitive(it) })

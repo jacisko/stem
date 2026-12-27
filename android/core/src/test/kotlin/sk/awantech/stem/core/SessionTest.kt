@@ -13,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import org.junit.After
@@ -32,11 +33,13 @@ import sk.awantech.stem.core.fake.MemoryDraftStore
 import sk.awantech.stem.core.fake.MemoryEventLog
 import sk.awantech.stem.core.fake.MemorySendRecordStore
 import sk.awantech.stem.core.fake.StartMode
+import sk.awantech.stem.core.image.ImageResult
 import sk.awantech.stem.core.net.ConnectionStatus
 import sk.awantech.stem.core.net.Problem
 import sk.awantech.stem.core.send.SendRecord
 import sk.awantech.stem.core.send.SendStatus
 import sk.awantech.stem.core.wire.Channels
+import sk.awantech.stem.core.wire.GeneratedImageRef
 import sk.awantech.stem.core.wire.ModelSummary
 import sk.awantech.stem.core.wire.Persona
 import sk.awantech.stem.core.wire.StemJson
@@ -79,6 +82,29 @@ class SessionTest {
     /** The sweep runs off the session's thread, so its effect is waited for. */
     private suspend fun MemoryAttachmentFiles.awaitGone(id: String) = withTimeout(5_000) {
         while (id in ids()) delay(20)
+    }
+
+    @Test fun picturesAreAskedForByThreadFirst() {
+        server.handle(Channels.CHATS_IMAGE) { JsonNull }
+        server.handle(Channels.CHATS_REMOTE_IMAGE) { JsonPrimitive("data:image/png;base64,AQID") }
+        test { session ->
+            assertEquals(ImageResult.Gone, session.images.generated(GeneratedImageRef("img_1", "t1", "image/png")))
+            session.images.remote("t2", "https://example.test/a.png") as ImageResult.Bytes
+            assertEquals(
+                listOf(listOf("t1", "img_1"), listOf("t2", "https://example.test/a.png")),
+                server.rpcs.map { rpc -> rpc.args.map { (it as JsonPrimitive).content } },
+            )
+        }
+    }
+
+    @Test fun picturesShowOnlyWhereTheServerListsTheChannel() {
+        server.channels = listOf(Channels.CHATS_IMAGE)
+        test { session ->
+            assertEquals(false, session.canShowGenerated.value)
+            session.start()
+            session.canShowGenerated.first { it }
+            assertEquals(false, session.canShowRemote.value)
+        }
     }
 
     @Test fun sweepRunsAfterStart() {

@@ -47,6 +47,8 @@ class Pairing(
     private val attachments: AttachmentFiles,
     /** Where a photo from the camera waits until it is imported. */
     private val cameraShot: File,
+    /** Where pictures handed to other apps are copied. */
+    private val sharedPictures: File,
     private val composerPrefs: ComposerPrefsStore,
     private val formDrafts: FormDraftStore,
     private val scope: CoroutineScope,
@@ -140,6 +142,7 @@ class Pairing(
         drafts.clearAll()
         attachments.clearAll()
         cameraShot.delete()
+        sharedPictures.deleteRecursively()
         cache.clear()
         composerPrefs.clear()
         formDrafts.clear()

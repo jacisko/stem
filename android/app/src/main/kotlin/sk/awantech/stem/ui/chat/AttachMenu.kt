@@ -26,7 +26,8 @@ enum class AttachKind(@StringRes val label: Int, @DrawableRes val icon: Int) {
 
 /**
  * The "+" button and its menu of sources, then the composer's commands: [onToggleNote] switches
- * [noteMode], and [onLearn] starts a `/learn`. A command that is null has no entry.
+ * [noteMode], and [onLearn] starts a `/learn`. A command that is null has no entry. Without
+ * [enabled] the menu cannot be opened.
  */
 @Composable
 fun AttachMenu(
@@ -34,10 +35,11 @@ fun AttachMenu(
     noteMode: Boolean,
     onToggleNote: (() -> Unit)?,
     onLearn: (() -> Unit)?,
+    enabled: Boolean = true,
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
-        RoundIconButton(R.drawable.ic_plus, stringResource(R.string.attach), onClick = { open = true })
+        RoundIconButton(R.drawable.ic_plus, stringResource(R.string.attach), onClick = { open = true }, enabled = enabled)
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             AttachKind.entries.forEach { kind ->
                 DropdownMenuItem(

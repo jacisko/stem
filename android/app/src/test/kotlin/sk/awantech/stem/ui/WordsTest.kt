@@ -54,6 +54,18 @@ class WordsTest {
         assertString("action_not_saved", "Couldn\\'t save on this phone. Try again.")
     }
 
+    @Test fun aNewFolderThatDidNotShowUpAsksToTryAgain() {
+        assertEquals(Words(R.string.error_folder_not_found), problemWords(Problem.FolderNotFound))
+        assertString("error_folder_not_found", "The new folder didn\\'t show up. Try again.")
+    }
+
+    @Test fun aPictureThatCannotBeShownSaysWhy() {
+        assertEquals(Words(R.string.error_image_too_large), problemWords(Problem.ImageTooLarge))
+        assertString("error_image_too_large", "This picture is too large to show.")
+        assertEquals(Words(R.string.error_not_an_image), problemWords(Problem.NotAnImage))
+        assertString("error_not_an_image", "This isn\\'t a picture the app can show.")
+    }
+
     private fun assertString(name: String, text: String) {
         val strings = File("src/main/res/values/strings.xml").readText()
         assertTrue(name, strings.contains("""<string name="$name">$text</string>"""))

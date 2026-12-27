@@ -31,6 +31,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
@@ -40,11 +41,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import sk.awantech.stem.R
 import sk.awantech.stem.core.Session
+import sk.awantech.stem.core.chat.FolderResult
+import sk.awantech.stem.core.net.Problem
+import sk.awantech.stem.core.wire.Channels
+import sk.awantech.stem.core.wire.ChatFolder
 import sk.awantech.stem.core.wire.ChatSummary
 import sk.awantech.stem.ui.Route
 import sk.awantech.stem.ui.chat.ApprovalCard
+import sk.awantech.stem.ui.chat.rememberToast
 import sk.awantech.stem.ui.components.EmptyState
 import sk.awantech.stem.ui.components.KeepAtTop
+import sk.awantech.stem.ui.problemWords
 
 /**
  * The chat list at one level of the folder tree (null is the top level):
@@ -68,6 +75,18 @@ fun ChatListScreen(session: Session, folderId: String?, open: (Route) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var showArchived by rememberSaveable { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<ChatSummary?>(null) }
+    var prompt by remember { mutableStateOf<FolderPrompt?>(null) }
+    val channels by session.channels.collectAsStateWithLifecycle()
+    val canCreate = Channels.FOLDERS_CREATE in channels
+    val canRename = Channels.FOLDERS_RENAME in channels
+    val canDelete = Channels.FOLDERS_DELETE in channels
+    val canMove = Channels.CHATS_SET_FOLDER in channels
+    val toast = rememberToast()
+    val resources = LocalResources.current
+    // The call outlives the screen, and so does the toast that says why it failed.
+    fun change(call: suspend () -> Problem?) = session.launch {
+        call()?.let { toast(problemWords(it).text(resources)) }
+    }
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -155,7 +174,17 @@ fun ChatListScreen(session: Session, folderId: String?, open: (Route) -> Unit) {
                 }
                 if (!flat && subfolders.isNotEmpty()) {
                     items(subfolders, key = { "folder:${it.id}" }) { child ->
-                        FolderRow(child, folderUnread[child.id] ?: 0, onOpen = { open(Route.Folder(child.id)) })
+                        val actions = FolderActions(
+                            onRename = { prompt = FolderPrompt.Rename(child) }.takeIf { canRename },
+                            onNewInside = { prompt = FolderPrompt.Create(child) }.takeIf { canCreate },
+                            onDelete = { prompt = FolderPrompt.Delete(child) }.takeIf { canDelete },
+                        )
+                        FolderRow(
+                            child,
+                            folderUnread[child.id] ?: 0,
+                            onOpen = { open(Route.Folder(child.id)) },
+                            actions = actions,
+                        )
                     }
                 }
                 items(rows, key = { "chat:${it.threadId}" }) { chat ->
@@ -169,11 +198,10 @@ fun ChatListScreen(session: Session, folderId: String?, open: (Route) -> Unit) {
                         running = chat.threadId in liveTurns,
                         folderName = folders.find { flat && it.id == chat.folderId && it.id != folderId }?.name,
                         onOpen = { open(Route.Chat(chat.threadId)) },
-                        onToggleRead = { session.launch { store.setRead(listOf(chat.threadId), unread) } },
-                        onToggleArchived = {
-                            session.launch { store.setArchived(listOf(chat.threadId), !archived) }
-                        },
+                        onToggleRead = { change { store.setRead(listOf(chat.threadId), unread) } },
+                        onToggleArchived = { change { store.setArchived(listOf(chat.threadId), !archived) } },
                         onDelete = { deleting = chat },
+                        onMove = { prompt = FolderPrompt.Move(chat.threadId) }.takeIf { canMove },
                     )
                 }
                 val empty = when {
@@ -210,22 +238,29 @@ fun ChatListScreen(session: Session, folderId: String?, open: (Route) -> Unit) {
             onShowArchived = { showArchived = it },
             onMarkAllRead = {
                 val ids = chats.filter { folderId == null || it.folderId in subtree }.map { it.threadId }
-                session.launch { store.setRead(ids, true) }
+                change { store.setRead(ids, true) }
             },
             onNewChat = { open(Route.NewChat(folderId)) },
             onSettings = { open(Route.Settings) },
+            folderActions = BarFolderActions(
+                // Nothing can be made inside a folder that is gone.
+                onNewFolder = { prompt = FolderPrompt.Create(folder) }
+                    .takeIf { canCreate && (folderId == null || folder != null) },
+                onRename = folder?.takeIf { canRename }?.let { { prompt = FolderPrompt.Rename(it) } },
+                onDelete = folder?.takeIf { canDelete }?.let { { prompt = FolderPrompt.Delete(it) } },
+            ),
         )
     }
 
     deleting?.let { chat ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text(stringResource(R.string.delete_chat_title, chat.displayTitle ?: untitled)) },
+            title = { Text(stringResource(R.string.delete_title, chat.displayTitle ?: untitled)) },
             text = { Text(stringResource(R.string.delete_chat_message)) },
             confirmButton = {
                 TextButton(onClick = {
                     deleting = null
-                    session.launch { store.delete(chat.threadId) }
+                    change { store.delete(chat.threadId) }
                 }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
@@ -233,4 +268,70 @@ fun ChatListScreen(session: Session, folderId: String?, open: (Route) -> Unit) {
             },
         )
     }
+
+    val close = { prompt = null }
+    when (val shown = prompt) {
+        null -> Unit
+        is FolderPrompt.Create -> FolderNameDialog(
+            kind = if (shown.parent == null) FolderNameKind.New else FolderNameKind.NewInside,
+            parentName = shown.parent?.name,
+            initial = "",
+            onDismiss = close,
+        ) { name ->
+            close()
+            change { (store.createFolder(name, shown.parent?.id) as? FolderResult.Failed)?.problem }
+        }
+        is FolderPrompt.Rename -> FolderNameDialog(
+            kind = FolderNameKind.Rename,
+            parentName = null,
+            initial = shown.folder.name,
+            onDismiss = close,
+        ) { name ->
+            close()
+            if (name.trim() != shown.folder.name) change { store.renameFolder(shown.folder.id, name) }
+        }
+        is FolderPrompt.Delete -> DeleteFolderDialog(shown.folder.name, onDismiss = close) {
+            close()
+            change { store.deleteFolder(shown.folder.id) }
+        }
+        is FolderPrompt.Move -> {
+            MoveSheet(
+                folders = folders,
+                currentFolderId = chats.find { it.threadId == shown.threadId }?.folderId,
+                onMove = { to -> change { store.setFolder(shown.threadId, to) } },
+                onNewFolder = { prompt = shown.copy(naming = true) }.takeIf { canCreate },
+                onDismiss = close,
+            )
+            // Over the sheet, so that cancelling the name goes back to it.
+            if (shown.naming) {
+                FolderNameDialog(
+                    kind = FolderNameKind.CreateAndMove,
+                    parentName = null,
+                    initial = "",
+                    onDismiss = { prompt = shown.copy(naming = false) },
+                ) { name ->
+                    prompt = shown.copy(naming = false)
+                    change {
+                        store.createFolderAndMove(shown.threadId, name) {
+                            // Unless the sheet was left meanwhile and something else is open.
+                            if ((prompt as? FolderPrompt.Move)?.threadId == shown.threadId) close()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The folder dialog or sheet that is open. */
+private sealed interface FolderPrompt {
+    /** A null [parent] is the top level. */
+    data class Create(val parent: ChatFolder?) : FolderPrompt
+
+    data class Rename(val folder: ChatFolder) : FolderPrompt
+
+    data class Delete(val folder: ChatFolder) : FolderPrompt
+
+    /** [naming] is the new folder's name being asked for over the sheet. */
+    data class Move(val threadId: String, val naming: Boolean = false) : FolderPrompt
 }

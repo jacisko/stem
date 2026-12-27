@@ -10,6 +10,7 @@ import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import sk.awantech.stem.core.net.Problem
@@ -22,6 +23,7 @@ import sk.awantech.stem.core.wire.Channels
 import sk.awantech.stem.core.wire.StartTurnInput
 import sk.awantech.stem.core.wire.idText
 import sk.awantech.stem.core.wire.str
+import java.io.IOException
 
 class SendManagerTest : SendTestBed() {
 
@@ -526,6 +528,21 @@ class SendManagerTest : SendTestBed() {
         manager.sendAgain(id)
         assertEquals("thread-1", awaitStatus<SendStatus.Accepted>(id).threadId)
         assertEquals(1, startTurns().size)
+    }
+
+    @Test fun refusedEditLeavesTheSendRunning() = test {
+        server.startMode = StartMode.Hang
+        val id = send(threadId = "chat-a")
+        awaitRpc(Channels.BACKEND_START_TURN)
+        val before = manager.sends.value
+        drafts.refuseSaves = true
+
+        assertThrows(IOException::class.java) { manager.edit(id) }
+
+        assertEquals(before, manager.sends.value)
+        assertEquals(listOf(id), records.all().map { it.turnId })
+        server.releaseHang()
+        awaitStatus<SendStatus.Accepted>(id)
     }
 
     @Test fun editRestoresTextBeforeCurrentDraft() = test {

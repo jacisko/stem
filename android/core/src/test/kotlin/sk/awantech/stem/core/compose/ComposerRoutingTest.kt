@@ -66,6 +66,22 @@ class ComposerRoutingTest {
         ),
     )
 
+    @Test fun retractingTurnsSendAndQueueOff() = check(
+        ::canSend,
+        listOf(
+            running.copy(retracting = true) to false,
+            idle.copy(retracting = true) to false,
+        ),
+    )
+
+    @Test fun retractingShowsStop() = check(
+        ::sendArea,
+        listOf(
+            running.copy(retracting = true) to SendArea.Stop,
+            idle.copy(retracting = true) to SendArea.Stop,
+        ),
+    )
+
     @Test fun steerOfferedFalseWithFiles() = check(
         ::steerOffered,
         listOf(

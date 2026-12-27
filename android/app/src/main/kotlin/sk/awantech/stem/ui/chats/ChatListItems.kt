@@ -37,7 +37,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,6 +65,17 @@ internal fun RowSeparator(start: Dp = 34.dp) {
 @Composable
 internal fun MenuIcon(@DrawableRes icon: Int, tint: Color = LocalContentColor.current) {
     Icon(painterResource(icon), contentDescription = null, tint = tint)
+}
+
+/** A line of a long-press or overflow menu; [danger] marks one that removes something. */
+@Composable
+internal fun ActionItem(label: String, @DrawableRes icon: Int, danger: Boolean = false, onClick: () -> Unit) {
+    val tint = if (danger) MaterialTheme.colorScheme.error else Color.Unspecified
+    DropdownMenuItem(
+        text = { Text(label, color = tint) },
+        leadingIcon = { MenuIcon(icon, if (danger) tint else LocalContentColor.current) },
+        onClick = onClick,
+    )
 }
 
 @Composable
@@ -101,11 +114,34 @@ internal fun UnsentRow(send: SendStatus, onOpen: (() -> Unit)?) {
     }
 }
 
+/** What holding a folder row offers; a null action is left out. */
+class FolderActions(val onRename: (() -> Unit)?, val onNewInside: (() -> Unit)?, val onDelete: (() -> Unit)?)
+
+private class FolderAction(val label: String, @DrawableRes val icon: Int, val danger: Boolean, val run: () -> Unit)
+
+/** [actions] is null when the folder can only be opened. */
 @Composable
-internal fun FolderRow(folder: ChatFolder, unread: Int, onOpen: () -> Unit) {
+internal fun FolderRow(folder: ChatFolder, unread: Int, onOpen: () -> Unit, actions: FolderActions?) {
+    var menu by remember { mutableStateOf(false) }
+    val rename = stringResource(R.string.rename)
+    val newInside = stringResource(R.string.new_folder_inside)
+    val delete = stringResource(R.string.delete)
+    val offered = listOfNotNull(
+        actions?.onRename?.let { FolderAction(rename, R.drawable.ic_square_pen, false, it) },
+        actions?.onNewInside?.let { FolderAction(newInside, R.drawable.ic_folder, false, it) },
+        actions?.onDelete?.let { FolderAction(delete, R.drawable.ic_trash, true, it) },
+    )
     Column {
         Row(
-            Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(16.dp),
+            Modifier
+                .fillMaxWidth()
+                .semantics {
+                    if (offered.isNotEmpty()) {
+                        customActions = offered.map { CustomAccessibilityAction(it.label) { it.run(); true } }
+                    }
+                }
+                .combinedClickable(onClick = onOpen, onLongClick = if (offered.isEmpty()) null else ({ menu = true }))
+                .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -128,6 +164,14 @@ internal fun FolderRow(folder: ChatFolder, unread: Int, onOpen: () -> Unit) {
         }
         // Past the row's padding, the icon and the gap, where the name starts.
         RowSeparator(start = 46.dp)
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            offered.forEach { action ->
+                ActionItem(action.label, action.icon, action.danger) {
+                    menu = false
+                    action.run()
+                }
+            }
+        }
     }
 }
 
@@ -143,6 +187,7 @@ internal fun ChatRow(
     onToggleRead: () -> Unit,
     onToggleArchived: () -> Unit,
     onDelete: () -> Unit,
+    onMove: (() -> Unit)? = null,
 ) {
     // Not saved: the archive view is this same list, keyed by chat, and a row
     // that left before it slid back would return dismissed and act again.
@@ -230,6 +275,9 @@ internal fun ChatRow(
                 RowSeparator()
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (onMove != null) {
+                    ActionItem(stringResource(R.string.move_to_folder), R.drawable.ic_folder) { choose(onMove) }
+                }
                 DropdownMenuItem(
                     text = { Text(stringResource(if (unread) R.string.mark_read else R.string.mark_unread)) },
                     leadingIcon = { MenuIcon(R.drawable.ic_mail_open) },
@@ -240,11 +288,7 @@ internal fun ChatRow(
                     leadingIcon = { MenuIcon(R.drawable.ic_archive) },
                     onClick = { choose(onToggleArchived) },
                 )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
-                    leadingIcon = { MenuIcon(R.drawable.ic_trash, MaterialTheme.colorScheme.error) },
-                    onClick = { choose(onDelete) },
-                )
+                ActionItem(stringResource(R.string.delete), R.drawable.ic_trash, danger = true) { choose(onDelete) }
             }
         }
     }

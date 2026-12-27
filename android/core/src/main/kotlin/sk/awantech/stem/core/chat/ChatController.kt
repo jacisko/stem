@@ -4,11 +4,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -50,6 +52,7 @@ class ChatController(
     private val sends: SendManager,
     private val chatList: ChatListStore,
     private val scope: CoroutineScope,
+    private val retraction: ChatRetract,
     /** The server's channels; empty until they are known. An older server has no chat queue. */
     private val channels: StateFlow<Set<String>> = MutableStateFlow(emptySet()),
     uploader: FileUploader? = null,
@@ -61,9 +64,9 @@ class ChatController(
     private val _state = MutableStateFlow(initialState(threadId))
     val state: StateFlow<ChatState> = _state.asStateFlow()
 
-    private val _busy = MutableStateFlow(busy(_state.value))
+    private val _busy = MutableStateFlow(false)
 
-    /** Running here or anywhere: another device's turn also blocks sending. */
+    /** Running here or anywhere, or being retracted: another device's turn also blocks sending. */
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
     /**
@@ -113,6 +116,33 @@ class ChatController(
     /** The privacy of that same send. */
     private var sentPrivate = false
 
+    private val _retracting = MutableStateFlow(false)
+
+    /**
+     * A turn of this chat is being pulled back. An existing chat's screen stays locked when it
+     * is left and opened again; a new chat's, opened again, only while the open send is listed.
+     */
+    val retracting: StateFlow<Boolean> = _retracting.asStateFlow()
+
+    private val _canRetract = MutableStateFlow(false)
+
+    /** Whether [retract] would pull a turn back now. */
+    val canRetract: StateFlow<Boolean> = _canRetract.asStateFlow()
+
+    /**
+     * What the latest [retract] of this chat is locked under: a new chat's turn id, which
+     * no send names any more once the retraction has ended it.
+     */
+    private var retractKey: String? = null
+
+    /** How the retractions of this chat ended. */
+    val retractOutcomes: Flow<RetractOutcome> =
+        retraction.outcomes.filter { it.key == retractKey || it.key == _state.value.threadId }
+
+    init {
+        refresh()
+    }
+
     private fun initialState(threadId: String?): ChatState {
         val row = threadId?.let { id -> chatList.chats.value.firstOrNull { it.threadId == id } }
             ?: return ChatState(threadId)
@@ -126,9 +156,9 @@ class ChatController(
             launch(start = CoroutineStart.UNDISPATCHED) {
                 connection.events.collect { dispatch(ChatInput.Event(it)) }
             }
-            launch(start = CoroutineStart.UNDISPATCHED) {
-                connection.liveTurns.collect { _busy.value = busy(_state.value) }
-            }
+            launch(start = CoroutineStart.UNDISPATCHED) { connection.liveTurns.collect { refresh() } }
+            launch(start = CoroutineStart.UNDISPATCHED) { retraction.retracting.collect { refresh() } }
+            launch(start = CoroutineStart.UNDISPATCHED) { channels.collect { refresh() } }
             launch(start = CoroutineStart.UNDISPATCHED) { sends.sends.collect { onSends(it) } }
         }
         val id = _state.value.threadId ?: return
@@ -208,9 +238,7 @@ class ChatController(
     private fun start(draftKey: String, draft: Draft, restoreOnRefuse: Boolean): String? {
         val s = _state.value
         if (busy(s) || draft.isEmpty) return null
-        // A lost answer for a new chat is looked for among the chats that are not these.
-        // Without the server's own list, the lookup reads the newest chats instead.
-        val known = if (s.threadId == null && chatList.listedByServer) chatList.chats.value.map { it.threadId } else null
+        val known = knownThreadIds(s)
         val settings = turnSettings(s.threadId == null)
         val turnId = sends.send(draftKey, draft, s.threadId, folderId, known, settings, restoreOnRefuse)
         sentFormat = settings.format ?: DEFAULT_CHAT_FORMAT
@@ -219,6 +247,13 @@ class ChatController(
         dispatch(ChatInput.LocalSend(turnId, draft.text, draft.files.names()))
         return turnId
     }
+
+    /**
+     * The chats a new chat's turn is not looked for among when an answer is lost. Null without
+     * the server's own list, which makes the lookup read the newest chats instead.
+     */
+    private fun knownThreadIds(s: ChatState): List<String>? =
+        if (s.threadId == null && chatList.listedByServer) chatList.chats.value.map { it.threadId } else null
 
     /**
      * Saves a skill from the chat's last turn. The request runs in [scope], so it
@@ -263,7 +298,7 @@ class ChatController(
     suspend fun stop(): String? {
         // Taken first, so that the reply is less likely to end in between and the queue go out as a new turn.
         val taken = if (queueable(channels.value, _state.value.threadId)) queue.take() else null
-        val open = followed.values.firstOrNull { it.shown }?.turnId ?: openSend(_state.value.threadId)
+        val open = sentTurn(_state.value)
         if (open != null) {
             try {
                 sends.stop(open)
@@ -281,6 +316,66 @@ class ChatController(
         return taken
     }
 
+    /**
+     * Stops the turn [stop] would stop and takes it out of the chat: its message goes back
+     * into the draft under [chatDraftKey], or under [newChatDraftKey] when the chat goes
+     * with it. Does nothing unless [canRetract]. The end arrives on [retractOutcomes].
+     */
+    fun retract(chatDraftKey: String, newChatDraftKey: String) {
+        val request = retractRequest(chatDraftKey, newChatDraftKey) ?: return
+        retractKey = request.key
+        retraction.retract(request)
+        refresh()
+    }
+
+    /** What [retract] asks for now, or null when there is nothing to pull back. */
+    internal fun retractRequest(chatDraftKey: String, newChatDraftKey: String): RetractRequest? {
+        val s = _state.value
+        val (turn, text) = retractable(s) ?: return null
+        val row = s.threadId?.let { id -> chatList.chats.value.firstOrNull { it.threadId == id } }
+        val record = sends.openRecord(turn)
+        // Those known when the message was sent, as its own lookup has them: the list may name
+        // the chat it made by now.
+        val known = if (record != null) record.knownThreadIds else knownThreadIds(s)
+        return RetractRequest(
+            s.threadId,
+            turn,
+            text,
+            // A new chat does not say it is private until the send has named it.
+            s.isPrivate || record?.input?.private == true,
+            if (row != null) row.folderId else folderId,
+            chatDraftKey,
+            newChatDraftKey,
+            known?.toSet(),
+            queue,
+            ::dispatch,
+        )
+    }
+
+    /** The turn to pull back and its message, or null when there is none to offer. */
+    private fun retractable(s: ChatState): Pair<String, String>? {
+        if (Channels.CHATS_ROLLBACK_TO_TURN !in channels.value || beingRetracted(s)) return null
+        val turn = sentTurn(s) ?: stoppableTurn() ?: return null
+        val message = s.messages.lastOrNull {
+            it.role == "user" && it.steered != true && (it.runtimeTurnId == turn || it.turnId == turn)
+        } ?: return null
+        return turn to message.content
+    }
+
+    private fun beingRetracted(s: ChatState): Boolean {
+        val locked = retraction.retracting.value
+        if (locked.isEmpty()) return false
+        return retractKey in locked || s.threadId in locked ||
+            followed.values.any { it.turnId in locked } || onTheWay(s.threadId).any { it in locked }
+    }
+
+    private fun refresh() {
+        val s = _state.value
+        _retracting.value = beingRetracted(s)
+        _busy.value = busy(s)
+        _canRetract.value = retractable(s) != null
+    }
+
     private fun queueable(channels: Set<String>, threadId: String?): Boolean =
         Channels.CHATS_ENQUEUE in channels && threadId != null
 
@@ -295,19 +390,23 @@ class ChatController(
     }
 
     private fun busy(s: ChatState): Boolean =
-        s.running || s.pendingTurnId != null || openSend(s.threadId) != null ||
+        beingRetracted(s) || s.running || s.pendingTurnId != null || openSend(s.threadId) != null ||
             (s.threadId?.let { connection.liveTurns.value.containsKey(it) } ?: false)
+
+    /** The turn of a send from this chat that is still on its way. */
+    private fun sentTurn(s: ChatState): String? =
+        followed.values.firstOrNull { it.shown }?.turnId ?: openSend(s.threadId)
 
     /**
      * A send of this chat still on its way, also one this controller does not
      * follow: the chat was left and opened again, or the app restarted.
      */
-    private fun openSend(threadId: String?): String? {
-        if (threadId == null) return null
-        return sends.sends.value.firstOrNull {
-            it.threadId == threadId && (it is SendStatus.Sending || it is SendStatus.Checking)
-        }?.turnId
-    }
+    private fun openSend(threadId: String?): String? = threadId?.let { onTheWay(it).firstOrNull() }
+
+    /** The turn ids of the sends on their way to [threadId]; null is those that make a new chat. */
+    private fun onTheWay(threadId: String?): List<String> = sends.sends.value
+        .filter { it.threadId == threadId && (it is SendStatus.Sending || it is SendStatus.Checking) }
+        .map { it.turnId }
 
     private fun dispatch(input: ChatInput) {
         val before = _state.value
@@ -320,7 +419,7 @@ class ChatController(
         // The first turn made the chat, in the format and privacy it was sent with.
         if (before.threadId == null && next.threadId != null) next = next.copy(format = sentFormat, isPrivate = sentPrivate)
         _state.value = next
-        _busy.value = busy(next)
+        refresh()
         effects.forEach(::run)
     }
 
@@ -412,6 +511,6 @@ class ChatController(
                 }
             }
         }
-        _busy.value = busy(_state.value)
+        refresh()
     }
 }

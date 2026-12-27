@@ -75,6 +75,16 @@ internal class DraftField(
     var caretToEnd by mutableIntStateOf(0)
         private set
 
+    private var retired = false
+
+    /**
+     * Stops all writing of the store, and taking drafts from it, for a chat that has been deleted: a
+     * screen still on its way out must not make its draft again, or take the new chat's.
+     */
+    fun retire() {
+        retired = true
+    }
+
     /** False when the change could not be saved; the field keeps it either way. */
     fun edit(text: String): Boolean {
         draft = draft.copy(text = text)
@@ -160,7 +170,7 @@ internal class DraftField(
      */
     fun send(onSend: (Draft) -> Unit): Boolean {
         val typed = draft
-        if (typed.isEmpty || !fits(typed.files)) return false
+        if (retired || typed.isEmpty || !fits(typed.files)) return false
         val outgoing = typed.copy(text = typed.text.trim())
         try {
             drafts.save(key, outgoing)
@@ -187,7 +197,7 @@ internal class DraftField(
      */
     suspend fun sendAsync(onSend: suspend (Draft) -> Boolean): Boolean {
         val typed = draft
-        if (typed.isEmpty || !fits(typed.files)) return false
+        if (retired || typed.isEmpty || !fits(typed.files)) return false
         val sentKey = key
         draft = freshAfter(typed)
         save()
@@ -205,7 +215,7 @@ internal class DraftField(
         )
         if (key == sentKey) draft = restored
         try {
-            drafts.save(sentKey, restored)
+            if (!retired) drafts.save(sentKey, restored)
         } catch (_: IOException) {
             // The field still shows it.
         }
@@ -221,6 +231,7 @@ internal class DraftField(
      * whose content belongs here.
      */
     fun adoptRestored(ownTurns: Set<String>) {
+        if (retired) return
         val stored = drafts.load(key)
         if (stored?.restoredFromTurnId != null && stored.id != draft.id) draft = stored
         if (key == NEW_CHAT_DRAFT) return
@@ -238,7 +249,7 @@ internal class DraftField(
 
     /** A new chat got its thread: the draft goes with it, unless that chat already has one. */
     fun moveTo(newKey: String) {
-        if (newKey == key) return
+        if (retired || newKey == key) return
         val old = key
         val moved = draft
         key = newKey
@@ -256,7 +267,7 @@ internal class DraftField(
     }
 
     private fun save(): Boolean = try {
-        drafts.save(key, draft)
+        if (!retired) drafts.save(key, draft)
         true
     } catch (_: IOException) {
         false
