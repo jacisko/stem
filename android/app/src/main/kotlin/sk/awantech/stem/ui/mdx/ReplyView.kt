@@ -112,9 +112,7 @@ private fun Readable(node: ReplyNode.Component, context: ReplyContext) {
 private fun ReplyMarkdown(blocks: List<MdBlock>, context: ReplyContext) {
     val loader = context.images
     val threadId = context.threadId
-    // A reply still being written would ask for half-typed addresses.
-    val settled = !(context.busy && context.isLatest)
-    if (loader == null || threadId == null || !context.canShowRemote || !settled) {
+    if (loader == null || threadId == null || !context.canShowRemote) {
         MarkdownView(blocks)
         return
     }

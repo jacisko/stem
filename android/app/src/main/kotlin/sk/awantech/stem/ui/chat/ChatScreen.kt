@@ -272,8 +272,9 @@ private fun ChatContent(
     if (route == Route.NewChat(folderId = null)) {
         val pending by shared.collectAsStateWithLifecycle()
         val started = knownThread != null
-        LaunchedEffect(started, pending.isNotEmpty()) {
-            if (pending.isEmpty()) return@LaunchedEffect
+        LaunchedEffect(started, pending.isNotEmpty(), retracting) {
+            // An import saves the whole draft, which would be over a message being given back.
+            if (pending.isEmpty() || retracting) return@LaunchedEffect
             if (started) return@LaunchedEffect startOver()
             // Not restarted by a further share, which would cut this import short.
             shared.collect { uris ->

@@ -43,13 +43,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import sk.awantech.stem.core.image.ImageLoader
-import sk.awantech.stem.core.mdx.ReplyNodes
 import sk.awantech.stem.core.net.Problem
 import sk.awantech.stem.core.net.StemFailure
 import sk.awantech.stem.core.wire.GeneratedImageRef
 import sk.awantech.stem.core.wire.ImageData
-import sk.awantech.stem.ui.mdx.ReplyContext
-import sk.awantech.stem.ui.mdx.ReplyView
 import java.io.ByteArrayOutputStream
 import java.util.Base64
 
@@ -183,24 +180,6 @@ class ReplyImageTest {
         rule.onNodeWithText("Save to Photos").assertExists()
         // Selection handles are popups of their own; only the menu may be one.
         rule.onAllNodes(isPopup()).assertCountEquals(1)
-    }
-
-    @Test fun streamingReplyShowsChipSettledShowsPicture() {
-        var fetches = 0
-        val loader = loader(remote = { fetches++; dataUrl() })
-        var busy by mutableStateOf(true)
-        val nodes = ReplyNodes.of("![A cat]($url)")
-        rule.setContent {
-            ReplyView(nodes, ReplyContext("t", isLatest = true, busy = busy, images = loader, canShowRemote = true))
-        }
-
-        rule.onNodeWithText(chip).assertExists()
-        assertEquals(0, fetches)
-
-        busy = false
-        waitForPicture("A cat")
-        rule.onNodeWithText(chip).assertDoesNotExist()
-        assertEquals(1, fetches)
     }
 
     @Test fun largePngDecodesToShownWidth() {
